@@ -247,6 +247,10 @@ export interface UserInputQuestion {
 }
 
 /** Codex 在当前 turn 中暂停并等待用户回答的结构化问题。 */
+export type UserInputAnswerReceipt =
+  | { source: "card"; answers: Record<string, { kind: "option" | "custom" | "secret"; value?: string }> }
+  | { source: "composer"; text?: string };
+
 export interface UserInputRequestItem {
   id: string;
   type: "user_input_request";
@@ -255,6 +259,7 @@ export interface UserInputRequestItem {
   autoResolutionMs: number | null;
   mode?: "blocking" | "async";
   resolution?: "answered" | "expired";
+  receipt?: UserInputAnswerReceipt;
 }
 
 /** POST /api/exec/respond 请求体。 */
@@ -447,7 +452,7 @@ export type SseEvent =
   | SessionMetaSseEvent
   | RateLimitsUpdatedSseEvent
   | UsageUpdatedSseEvent
-  | { type: "input.resolved"; interactionId: string; resolution: "answered" | "expired" };
+  | { type: "input.resolved"; interactionId: string; resolution: "answered" | "expired"; receipt?: UserInputAnswerReceipt };
 
 // ---------------------------------------------------------------------------
 // 配置

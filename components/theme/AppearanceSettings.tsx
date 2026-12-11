@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { NotificationSettings } from "./NotificationSettings";
+import { useShowcaseMode } from "@/components/showcase/showcase-context";
 import { useTheme } from "next-themes";
 import { Settings2, X, Gauge, Check, Sun, Moon, Monitor } from "lucide-react";
 import { useLanguage } from "@/components/i18n/LanguageProvider";
@@ -8,6 +10,7 @@ import type { LanguagePreference } from "@/lib/i18n/messages";
 import { APPEARANCE_KEY, DEFAULT_APPEARANCE, parseAppearance, isPerformanceMode, togglePerformanceMode, type Appearance } from "@/lib/ui/appearance";
 
 export function AppearanceSettings() {
+  const showcase = useShowcaseMode();
   const { theme, setTheme } = useTheme();
   const { t, preference, setPreference } = useLanguage();
   const [appearance, setAppearance] = useState<Appearance>(DEFAULT_APPEARANCE);
@@ -87,6 +90,7 @@ export function AppearanceSettings() {
               <button type="button" className="appearance-action focus-ring" aria-pressed={performance} onClick={() => setAppearance(togglePerformanceMode)}>{performance ? t("appearance.disable") : t("appearance.enable")}</button>
             </div>
           </section>
+          {!showcase && <NotificationSettings />}
           <footer className="appearance-footer"><button type="button" className="appearance-reset focus-ring" onClick={() => setAppearance({ ...DEFAULT_APPEARANCE })}>{t("appearance.reset")}</button><button type="button" className="appearance-action focus-ring" onClick={() => dialog.current?.close()}>{t("appearance.done")}</button></footer>
         </div>
       </dialog>

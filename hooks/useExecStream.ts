@@ -1,5 +1,8 @@
 "use client";
 
+import { createCompletionNotifier, notifyTaskCompletion } from "@/lib/ui/desktop-notifications";
+import { useShowcaseMode } from "@/components/showcase/showcase-context";
+import { useLanguage } from "@/components/i18n/LanguageProvider";
 import { useCallback } from "react";
 import { useSWRConfig } from "swr";
 import type { ExecRequest } from "@/types/api";
@@ -12,6 +15,8 @@ let pendingUserMessageCounter = 0;
 export function useExecStream() {
   const { state, dispatch, dispatchEvent } = useActiveSession();
   const { mutate } = useSWRConfig();
+  const showcase = useShowcaseMode();
+  const { t } = useLanguage();
 
   const run = useCallback(async (req: ExecRequest) => {
     // Protect double-clicks and multiple composer entry points before React rerenders.
@@ -20,6 +25,9 @@ export function useExecStream() {
     claimActiveStream(controller, "exec");
     let streamedSessionId = req.resumeSessionId;
     let terminal = false;
+    const onCompletion = createCompletionNotifier(() => {
+      if (!showcase) notifyTaskCompletion(t("notifications.completedTitle"), t("notifications.completedBody"));
+    });
     let receivedUsage = false;
     let startedThread = false;
     let delta: { itemId: string; delta: string } | null = null;
@@ -66,6 +74,7 @@ export function useExecStream() {
           terminal = true;
         }
         dispatchEvent(event);
+        onCompletion(event);
       }, controller.signal);
       flushDelta();
       if (!canDispatchStream(controller)) return;
@@ -96,7 +105,7 @@ export function useExecStream() {
         void mutate(key => typeof key === "string" && key.startsWith("/api/sessions?"));
       }
     }
-  }, [dispatch, dispatchEvent, mutate, state.isReplayLoading]);
+  }, [dispatch, dispatchEvent, mutate, state.isReplayLoading, showcase, t]);
 
   return { run, abort: abortActiveStream, isRunning: !state.isReplay && state.status === "running" };
 }

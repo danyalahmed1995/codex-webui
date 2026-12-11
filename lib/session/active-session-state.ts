@@ -157,7 +157,7 @@ function handleEvent(state: ActiveSessionState, event: SseEvent): ActiveSessionS
 
     case "input.resolved":
       return { ...state, timeline: state.timeline.map(entry => entry.kind === "item" && entry.item.type === "user_input_request" && entry.item.interactionId === event.interactionId && entry.item.resolution !== "answered"
-        ? { ...entry, item: { ...entry.item, resolution: event.resolution } } : entry) };
+        ? { ...entry, item: { ...entry.item, resolution: event.resolution, receipt: event.resolution === "answered" ? event.receipt : undefined } } : entry) };
 
     case "agent.delta": {
       const index = state.timeline.findIndex(entry => entry.kind === "item" && entry.item.id === event.itemId && entry.item.type === "agent_message");

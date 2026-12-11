@@ -596,3 +596,17 @@ html, body { font-family: var(--font-sans); font-size: 15px; }
   .inspector-backdrop { display: block; position: absolute; inset: 0; z-index: 20; background: #00000035; }
 }
 @media (prefers-reduced-motion: reduce) { .session-inspector { animation-duration: .001ms !important; } }
+
+/* Sidebar actions are sibling buttons, never nested interactive controls. */
+.sidebar-chat-row, .sidebar-project-row { display: flex; align-items: center; min-width: 0; border-radius: 8px; }
+.sidebar-more { display: grid; place-items: center; flex: 0 0 24px; height: 28px; border-radius: 6px; color: hsl(var(--muted-foreground)); opacity: .45; transition: opacity 140ms, background-color 140ms; }
+.sidebar-chat-row:hover .sidebar-more, .sidebar-project-row:hover .sidebar-more, .sidebar-more:focus-visible { opacity: 1; }
+.sidebar-more:hover { background: hsl(var(--overlay) / .09); color: hsl(var(--foreground)); }
+.session-action-menu { position: fixed; z-index: 100; width: 200px; padding: 4px; border: 1px solid hsl(var(--border)); border-radius: 9px; color: hsl(var(--foreground)); background: hsl(var(--surface)); box-shadow: 0 10px 30px #00000035; }
+.session-menu-item { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 34px; padding: 6px 9px; border-radius: 6px; font-size: 13px; text-align: left; }
+.session-menu-item:hover:not(:disabled) { background: hsl(var(--overlay) / .07); }
+.session-menu-danger { color: hsl(var(--danger)); }
+.session-menu-item:disabled { opacity: .4; cursor: not-allowed; }
+.session-trash-toggle { display: flex; align-items: center; gap: 9px; margin: 3px 8px 6px; padding: 8px 9px; flex-shrink: 0; border-radius: 8px; color: hsl(var(--muted-foreground)); font-size: 12px; text-align: left; }
+.session-trash-toggle:hover { background: hsl(var(--sidebar-hover)); color: hsl(var(--foreground)); }
+@media (hover: none) { .sidebar-more { opacity: 1; } }

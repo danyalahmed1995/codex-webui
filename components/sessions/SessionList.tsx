@@ -17,8 +17,8 @@ import { useReplayStream } from "@/hooks/useReplayStream";
 import { useConfig } from "@/hooks/useConfig";
 import { useActiveSession } from "@/stores/active-session";
 import { SessionListItem } from "./SessionListItem";
-import { MessageSquare, RefreshCw, Search, Folder, Plus, Loader2 } from "lucide-react";
-import { useState, useMemo, useCallback, useEffect, useRef } from "react";
+import { MessageSquare, RefreshCw, Search, Folder, Plus, Loader2, MoreHorizontal } from "lucide-react";
+import { useState, useMemo, useCallback, useEffect } from "react";
 import type { ThreadItem } from "@/types/api";
 import {
   isStandaloneConversationCwd,
@@ -26,12 +26,29 @@ import {
   normalizeCwd,
 } from "@/lib/utils/format";
 import { useLanguage } from "@/components/i18n/LanguageProvider";
-import { confirmSessionNavigation } from "@/hooks/stream-controller";
+import { confirmSessionNavigation, isLiveStreamActive } from "@/hooks/stream-controller";
+import { SessionActions, menuTarget, type ActionMenuTarget } from "./SessionActions";
+import { SessionTrash } from "./SessionTrash";
+import { useShowcaseMode } from "@/components/showcase/showcase-context";
+import { parseTrash, projectKey, visibleSessions, updateTrash, TRASH_KEY, SHOWCASE_TRASH_KEY, type TrashEntry } from "@/lib/ui/session-trash";
 import { resolveProjectSelection } from "@/lib/session/project-selection";
 
 export function SessionList() {
   const { t } = useLanguage();
-  const { updatePrefs } = useConfig();
+  const { updatePrefs, prefs } = useConfig();
+  const showcase = useShowcaseMode();
+  const trashKey = showcase ? SHOWCASE_TRASH_KEY : TRASH_KEY;
+  const [trash, setTrash] = useState<TrashEntry[]>([]);
+  const [menu, setMenu] = useState<ActionMenuTarget | null>(null);
+  const [trashError, setTrashError] = useState("");
+  const closeMenu = useCallback(() => setMenu(null), []);
+  useEffect(() => {
+    const sync = () => { try { setTrash(parseTrash(localStorage.getItem(trashKey))); } catch { /* storage unavailable */ } };
+    sync();
+    const storage = (e: StorageEvent) => { if (e.key === trashKey || e.key === null) sync(); };
+    window.addEventListener("storage", storage);
+    return () => window.removeEventListener("storage", storage);
+  }, [trashKey]);
   const [q, setQ] = useState("");
   const [section, setSection] = useState<"projects" | "standalone">("projects");
   const [query, setQuery] = useState("");
@@ -40,10 +57,47 @@ export function SessionList() {
     const timer = window.setTimeout(() => { setQuery(q.trim()); setLimit(100); }, 250);
     return () => window.clearTimeout(timer);
   }, [q]);
-  const { sessions, hasMore, error, isLoading, isValidating, mutate } = useSessionList(undefined, query || undefined, limit);
+  const { sessions: allSessions, hasMore, error, isLoading, isValidating, mutate } = useSessionList(undefined, query || undefined, limit);
   const { replay, isReplaying } = useReplayStream();
   const { state, dispatch } = useActiveSession();
   const activeSessionId = state.resumeSessionId || state.threadId;
+  const sessions = useMemo(() => visibleSessions(allSessions, trash), [allSessions, trash]);
+  const locked = state.status === "running" || state.isReplayLoading;
+
+  function saveTrash(entry: TrashEntry, restore = false): boolean {
+    try {
+      const next = updateTrash(parseTrash(localStorage.getItem(trashKey)), entry, restore);
+      localStorage.setItem(trashKey, JSON.stringify(next));
+      setTrash(next);
+      setTrashError("");
+      return true;
+    } catch {
+      setTrashError(t("sessions.trashError"));
+      return false;
+    }
+  }
+
+  function removeEntry(entry: TrashEntry) {
+    if (locked || isLiveStreamActive()) return;
+    const message = t(entry.kind === "project" ? "sessions.confirmProject" : "sessions.confirmChat");
+    if (!window.confirm(entry.title + "\n\n" + message)) return;
+    if (!saveTrash(entry)) return;
+    const activeCwd = allSessions.find(s => s.id === activeSessionId)?.cwd ?? state.sessionMeta?.cwd ?? prefs?.cwd ?? "";
+    if (entry.kind === "chat" ? entry.id === activeSessionId : projectKey(entry.cwd) === projectKey(activeCwd)) {
+      confirmSessionNavigation();
+      if (entry.kind === "project") updatePrefs({ cwd: "" }, null);
+      dispatch({ type: "RESET" });
+      dispatch({ type: "SET_RESUME", sessionId: null });
+    }
+  }
+
+  function openChatMenu(session: ThreadItem, event: React.MouseEvent<HTMLElement>) {
+    setMenu(menuTarget({ kind: "chat", id: session.id, title: session.preview.slice(0, 240), cwd: session.cwd }, event));
+  }
+
+  function openProjectMenu(cwd: string, event: React.MouseEvent<HTMLElement>) {
+    setMenu(menuTarget({ kind: "project", id: projectKey(cwd), title: projectName(cwd), cwd }, event));
+  }
   // 同一浏览器只允许一个活跃流；回放加载和真实任务运行分开呈现。
   const runningSessionId = state.status === "running" && !state.isReplay ? activeSessionId : null;
 
@@ -102,8 +156,7 @@ export function SessionList() {
         standalone.push(s);
         continue;
       }
-      const normalized = normalizeCwd(rawCwd);
-      const key = /^[a-z]:[\\/]/i.test(normalized) ? normalized.toLowerCase() : normalized;
+      const key = projectKey(rawCwd);
       if (!map.has(key)) map.set(key, { displayCwd: normalizeCwd(rawCwd), items: [] });
       map.get(key)!.items.push(s);
     }
@@ -215,6 +268,8 @@ export function SessionList() {
                 onPick={pickSession}
                 onNewSession={newSessionForCwd}
                 onSelectProject={selectProject}
+                onChatMenu={openChatMenu}
+                onProjectMenu={openProjectMenu}
               />
             ))}
           </div>
@@ -228,6 +283,7 @@ export function SessionList() {
                 loading={isReplaying && state.threadId === session.id}
                 running={runningSessionId === session.id}
                 onClick={() => pickSession(session)}
+                onMenu={event => openChatMenu(session, event)}
                 indented={false}
               />
             ))}
@@ -235,6 +291,9 @@ export function SessionList() {
         )}
         {hasMore && <button className="mx-3 my-3 w-[calc(100%-1.5rem)] rounded-lg border border-[hsl(var(--border))] py-2 text-xs focus-ring" disabled={isValidating} onClick={() => setLimit(v => v + 100)}>{isValidating ? "Loading…" : "Load more conversations"}</button>}
       </div>
+      {trashError && <p role="alert" className="px-3 py-2 text-xs text-[hsl(var(--danger))]">{trashError}</p>}
+      <SessionTrash entries={trash} onRestore={entry => { saveTrash(entry, true); }} />
+      {menu && <SessionActions target={menu} locked={locked} onClose={closeMenu} onRemove={removeEntry} onNew={newSessionForCwd}/>}
     </div>
   );
 }
@@ -248,6 +307,8 @@ interface SessionGroupProps {
   onPick: (session: ThreadItem) => void;
   onNewSession: (cwd: string) => void;
   onSelectProject: (cwd: string, items: ThreadItem[]) => void;
+  onChatMenu: (session: ThreadItem, event: React.MouseEvent<HTMLElement>) => void;
+  onProjectMenu: (cwd: string, event: React.MouseEvent<HTMLElement>) => void;
 }
 
 function SessionGroup({
@@ -259,6 +320,8 @@ function SessionGroup({
   onPick,
   onNewSession,
   onSelectProject,
+  onChatMenu,
+  onProjectMenu,
 }: SessionGroupProps) {
   const { t } = useLanguage();
   // 默认折叠（用户要求：项目菜单默认不展开）
@@ -268,51 +331,15 @@ function SessionGroup({
   const containsActive = items.some(item => item.id === activeId);
   useEffect(() => { if (activeId && containsActive) setCollapsed(false); }, [activeId, containsActive]);
 
-  // 右键上下文菜单状态
-  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
-  const groupRef = useRef<HTMLDivElement>(null);
-
-  // 右键菜单：新建对话
-  const handleContextMenu = useCallback(
-    (e: React.MouseEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      setCtxMenu({ x: e.clientX, y: e.clientY });
-    },
-    [],
-  );
-
-  // 点击外部关闭右键菜单
-  useEffect(() => {
-    if (!ctxMenu) return;
-    const close = () => setCtxMenu(null);
-    window.addEventListener("click", close);
-    window.addEventListener("contextmenu", close);
-    return () => {
-      window.removeEventListener("click", close);
-      window.removeEventListener("contextmenu", close);
-    };
-  }, [ctxMenu]);
-
-  // 新建对话（停止事件冒泡，避免触发展开/折叠）
-  const handleNewSession = useCallback(
-    (e: React.MouseEvent) => {
-      e.stopPropagation();
-      setCtxMenu(null);
-      onNewSession(cwd);
-    },
-    [onNewSession, cwd],
-  );
-
   return (
-    <div className="mb-0.5" ref={groupRef}>
+    <div className="mb-0.5">
+      <div className="sidebar-project-row group/row" onContextMenu={event => onProjectMenu(cwd, event)}>
       <button
         onClick={() => {
           onSelectProject(cwd, items);
           setCollapsed((v) => !v);
         }}
-        onContextMenu={handleContextMenu}
-        className="sidebar-project group flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left transition-colors focus-ring"
+        className="sidebar-project group flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-2 text-left transition-colors focus-ring"
         title={cwd}
       >
         <Folder className="h-4 w-4 shrink-0 text-[hsl(var(--muted-foreground))]" />
@@ -340,30 +367,11 @@ function SessionGroup({
             {cwd}
           </div>
         </div>
-        {/* 悬停显示的新建对话按钮 */}
-        <span
-          role="button"
-          tabIndex={0}
-          onClick={handleNewSession}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              handleNewSession(e as unknown as React.MouseEvent);
-            }
-          }}
-          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[hsl(var(--muted-foreground))] opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-[hsl(var(--overlay)/0.1)] hover:text-foreground transition-all focus-ring"
-          title={t("sessions.newChat")}
-        >
-          <Plus className="h-3.5 w-3.5" />
-        </span>
-        <span
-          className={`mt-0.5 shrink-0 text-xs text-[hsl(var(--muted-foreground))] transition-transform ${
-            collapsed ? "" : "rotate-90"
-          } group-hover:opacity-0`}
-        >
-          ›
-        </span>
+        <span className={`shrink-0 text-xs text-muted-foreground transition-transform ${collapsed ? "" : "rotate-90"}`}>›</span>
       </button>
+      <button type="button" className="sidebar-more focus-ring" title={t("sessions.newChat")} aria-label={`${t("sessions.newChat")}: ${name}`} onClick={() => onNewSession(cwd)}><Plus size={14}/></button>
+      <button type="button" className="sidebar-more focus-ring" title={t("sessions.actions")} aria-label={`Project options: ${name}`} onClick={event => onProjectMenu(cwd, event)}><MoreHorizontal size={16}/></button>
+      </div>
       {!collapsed && (
         <ul className="sidebar-threads">
           {items.map((s) => (
@@ -374,28 +382,12 @@ function SessionGroup({
               loading={replayingId === s.id}
               running={runningSessionId === s.id}
               onClick={() => onPick(s)}
+              onMenu={event => onChatMenu(s, event)}
             />
           ))}
         </ul>
       )}
 
-      {/* 右键上下文菜单 */}
-      {ctxMenu && (
-        <div
-          className="fixed z-50 min-w-[140px] rounded-md border border-[hsl(var(--overlay)/0.1)] bg-[hsl(var(--surface))] py-1 shadow-lg animate-fade-in"
-          style={{ left: ctxMenu.x, top: ctxMenu.y }}
-          onClick={(e) => e.stopPropagation()}
-          onContextMenu={(e) => e.stopPropagation()}
-        >
-          <button
-            onClick={handleNewSession}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-foreground hover:bg-[hsl(var(--overlay)/0.05)] transition-colors focus-ring"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            {t("sessions.newChat")}
-          </button>
-        </div>
-      )}
     </div>
   );
 }

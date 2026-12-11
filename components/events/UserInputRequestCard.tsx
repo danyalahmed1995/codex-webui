@@ -5,7 +5,7 @@ import { Check, Loader2, MessageCircleQuestion } from "lucide-react";
 import type { UserInputRequestItem } from "@/types/api";
 import { cn } from "@/lib/utils/cn";
 import { useActiveSession } from "@/stores/active-session";
-import { pendingUserInputs, sendUserInput } from "@/lib/ui/user-input";
+import { buildInputReceipt, pendingUserInputs, sendUserInput } from "@/lib/ui/user-input";
 import { useLanguage } from "@/components/i18n/LanguageProvider";
 
 export function UserInputRequestCard({ item }: { item: UserInputRequestItem }) {
@@ -51,8 +51,10 @@ export function UserInputRequestCard({ item }: { item: UserInputRequestItem }) {
     setIsSubmitting(true);
     setError(null);
     try {
-      await sendUserInput({ interactionId: item.interactionId, answers });
-      dispatchEvent({ type: "input.resolved", interactionId: item.interactionId, resolution: "answered" });
+      const body = { interactionId: item.interactionId, answers };
+      const receipt = buildInputReceipt(item, body, item.questions.filter(q => selected[q.id] === "__other__").map(q => q.id));
+      await sendUserInput(body);
+      dispatchEvent({ type: "input.resolved", interactionId: item.interactionId, resolution: "answered", receipt });
       setCustom({});
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -60,6 +62,14 @@ export function UserInputRequestCard({ item }: { item: UserInputRequestItem }) {
       setIsSubmitting(false);
     }
   }
+
+  const answerFor = (id: string) => item.receipt?.source === "card" ? item.receipt.answers[id] : undefined;
+  const selectionFor = (id: string) => {
+    if (!submitted) return selected[id];
+    const answer = answerFor(id);
+    return answer?.kind === "option" ? answer.value : answer?.kind === "custom" ? "__other__" : undefined;
+  };
+  const customFor = (id: string) => submitted ? answerFor(id)?.value ?? "" : custom[id] ?? "";
 
   return (
     <section className="my-3 overflow-hidden rounded-xl border border-blue-200 bg-blue-50/60 shadow-sm dark:border-blue-900/70 dark:bg-blue-950/25">
@@ -69,8 +79,8 @@ export function UserInputRequestCard({ item }: { item: UserInputRequestItem }) {
             <MessageCircleQuestion className="size-4" />
           </span>
           <div className="min-w-0">
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">{t("question.title")}</h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400">{item.mode === "async" ? t("question.asyncSubtitle") : t("question.subtitle")}</p>
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">{submitted ? t("question.answeredTitle") : t("question.title")}</h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">{submitted ? t("question.answeredSubtitle") : item.mode === "async" ? t("question.asyncSubtitle") : t("question.subtitle")}</p>
           </div>
         </div>
         {remainingMs != null && !inactive && (
@@ -88,10 +98,12 @@ export function UserInputRequestCard({ item }: { item: UserInputRequestItem }) {
               <span className="text-sm font-medium text-slate-900 dark:text-slate-100">{question.question}</span>
             </legend>
 
-            {question.options?.length ? (
+            {submitted && item.receipt?.source === "composer" ? null : submitted && answerFor(question.id)?.kind === "secret" ? (
+              <p className="rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-800">{t("question.hiddenAnswer")}</p>
+            ) : question.options?.length ? (
               <div className="grid gap-2 sm:grid-cols-2">
                 {question.options.map((option) => {
-                  const active = selected[question.id] === option.label;
+                  const active = selectionFor(question.id) === option.label;
                   return (
                     <label key={option.label} className={cn(
                       "flex cursor-pointer gap-3 rounded-lg border bg-white px-3 py-2.5 transition-colors dark:bg-slate-950/60",
@@ -122,22 +134,23 @@ export function UserInputRequestCard({ item }: { item: UserInputRequestItem }) {
                 {question.isOther && (
                   <label className={cn(
                     "rounded-lg border bg-white px-3 py-2.5 sm:col-span-2 dark:bg-slate-950/60",
-                    selected[question.id] === "__other__" ? "border-blue-500 ring-1 ring-blue-500/30" : "border-slate-200 dark:border-slate-800",
+                    selectionFor(question.id) === "__other__" ? "border-blue-500 ring-1 ring-blue-500/30" : "border-slate-200 dark:border-slate-800",
                   )}>
                     <span className="flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-slate-200">
                       <input
                         type="radio"
                         name={question.id}
-                        checked={selected[question.id] === "__other__"}
+                        checked={selectionFor(question.id) === "__other__"}
                         onChange={() => setSelected((value) => ({ ...value, [question.id]: "__other__" }))}
                       />
                       {t("question.other")}
                     </span>
-                    {selected[question.id] === "__other__" && (
+                    {selectionFor(question.id) === "__other__" && (
                       <input
-                        autoFocus
+                        autoFocus={!inactive}
+                        aria-label={t("question.customAnswer")}
                         type={question.isSecret ? "password" : "text"}
-                        value={custom[question.id] ?? ""}
+                        value={customFor(question.id)}
                         onChange={(event) => setCustom((value) => ({ ...value, [question.id]: event.target.value }))}
                         className="mt-2 w-full rounded-md border border-slate-200 bg-transparent px-3 py-2 text-sm outline-none focus:border-blue-500 dark:border-slate-700"
                         placeholder={t("question.placeholder")}
@@ -146,10 +159,17 @@ export function UserInputRequestCard({ item }: { item: UserInputRequestItem }) {
                   </label>
                 )}
               </div>
+            ) : question.isSecret ? (
+              <input type="password" autoComplete="off" aria-label={t("question.customAnswer")}
+                value={customFor(question.id)}
+                onChange={(event) => setCustom((value) => ({ ...value, [question.id]: event.target.value }))}
+                className="w-full rounded-lg border border-slate-200 bg-transparent px-3 py-2 text-sm dark:border-slate-800"
+                placeholder={t("question.placeholder")}
+              />
             ) : (
-              <textarea
+              <textarea aria-label={t("question.customAnswer")}
                 rows={3}
-                value={custom[question.id] ?? ""}
+                value={customFor(question.id)}
                 onChange={(event) => setCustom((value) => ({ ...value, [question.id]: event.target.value }))}
                 className="w-full resize-y rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/30 dark:border-slate-800 dark:bg-slate-950/60"
                 placeholder={t("question.placeholder")}
@@ -158,6 +178,12 @@ export function UserInputRequestCard({ item }: { item: UserInputRequestItem }) {
           </fieldset>
         ))}
 
+        {submitted && item.receipt?.source === "composer" && (
+          <div className="rounded-lg border border-blue-200/80 bg-white/60 px-3 py-2 dark:border-blue-900/60 dark:bg-slate-950/60">
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">{t("question.composerAnswer")}</p>
+            <p className="mt-1 whitespace-pre-wrap break-words text-sm">{item.receipt.text ?? t("question.hiddenAnswer")}</p>
+          </div>
+        )}
         <div className="flex items-center justify-between gap-3 border-t border-blue-200/70 pt-3 dark:border-blue-900/60">
           <p role={error ? "alert" : undefined} className="min-w-0 text-xs text-red-600 dark:text-red-400">{error}</p>
           <button

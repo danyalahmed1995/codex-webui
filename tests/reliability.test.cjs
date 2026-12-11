@@ -179,3 +179,85 @@ test("legacy blocking input still uses RPC response; failed async answers can be
   fail=false;await submitInteraction({interactionId:"retry-fixture",text:"Rust"});
   clearConnectionInteractions(asyncConnection);
 });
+
+test("confirmed custom and selected answers survive completion, with secrets hidden",()=>{
+  const { buildInputReceipt } = require("../lib/ui/user-input.ts");
+  const { mapAsyncUserInput } = require("../lib/codex/app-server-events.ts");
+  const item = mapAsyncUserInput("receipt-fixture",{type:"agentMessage",id:"receipt-msg",delivery:"async",questions:[{title:"Database?",options:["SQLite","MongoDB"]}]});
+  const receipt = buildInputReceipt(item,{interactionId:item.interactionId,answers:{"question-1":["CockroachDB"]}},["question-1"]);
+  assert.deepEqual(receipt,{source:"card",answers:{"question-1":{kind:"custom",value:"CockroachDB"}}});
+  assert.equal(buildInputReceipt(item,{interactionId:item.interactionId,answers:{"question-1":["SQLite"]}}).answers["question-1"].kind,"option");
+  assert.equal(buildInputReceipt(item,{interactionId:item.interactionId,answers:{"question-1":["SQLite"]}},["question-1"]).answers["question-1"].kind,"custom");
+  let s=ev(initialState,{type:"turn.started"});
+  s=ev(s,{type:"item.completed",item});
+  s=ev(s,{type:"turn.completed",usage:empty});
+  s=ev(s,{type:"input.resolved",interactionId:item.interactionId,resolution:"answered",receipt});
+  assert.deepEqual(s.timeline[1].item.receipt,receipt);
+  assert.equal(s.timeline[1].item.resolution,"answered");
+  s=ev(s,{type:"input.resolved",interactionId:item.interactionId,resolution:"expired"});
+  assert.deepEqual(s.timeline[1].item.receipt,receipt);
+  const secret={...item,questions:[{...item.questions[0],isSecret:true}]};
+  assert.deepEqual(buildInputReceipt(secret,{interactionId:item.interactionId,answers:{"question-1":["sensitive fixture"]}}),{source:"card",answers:{"question-1":{kind:"secret"}}});
+  assert.equal(buildInputReceipt(secret,{interactionId:item.interactionId,text:"sensitive fixture"}).text,undefined);
+  assert.deepEqual(buildInputReceipt(item,{interactionId:item.interactionId,text:"Self-hosted VPS"}),{source:"composer",text:"Self-hosted VPS"});
+});
+
+test("live completion notifier fires once and never treats failure or abort as success",()=>{
+  const { createCompletionNotifier } = require("../lib/ui/desktop-notifications.ts");
+  let count=0; const done={type:"turn.completed",usage:empty};
+  const notify=createCompletionNotifier(()=>count++);
+  notify({type:"error",message:"warning",severity:"warning"});notify(done);notify(done);
+  assert.equal(count,1);
+  for(const event of [{type:"turn.failed"},{type:"turn.aborted"},{type:"error",message:"failed"}]){
+    const failure=createCompletionNotifier(()=>count++);failure(event);failure(done);
+  }
+  assert.equal(count,1);
+});
+
+test("desktop notifications respect permission and explicit local preference",async()=>{
+  const api = require("../lib/ui/desktop-notifications.ts");
+  const before=global.window;
+  const data=new Map();const shown=[];let requests=0;let focused=false;let closed=false;
+  class FakeNotification {
+    static permission="default";
+    static async requestPermission(){requests++;this.permission="granted";return this.permission;}
+    constructor(title,options){shown.push({title,options,instance:this});}
+    close(){closed=true;}
+  }
+  try{
+    global.window={isSecureContext:true,Notification:FakeNotification,localStorage:{getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v)},focus:()=>{focused=true}};
+    assert.equal(api.notifyTaskCompletion("title","body"),false);
+    assert.equal(requests,0);
+    assert.equal(await api.requestDesktopPermission(),"granted");
+    assert.equal(requests,1);
+    assert.equal(api.setCompletionNotificationsEnabled(true),true);
+    assert.equal(api.notifyTaskCompletion("title","body"),true);
+    assert.equal(shown.length,1);shown[0].instance.onclick();assert.ok(focused&&closed);
+    api.setCompletionNotificationsEnabled(false);
+    assert.equal(api.notifyTaskCompletion("title","body"),false);
+    FakeNotification.permission="denied";api.setCompletionNotificationsEnabled(true);
+    assert.equal(api.notifyTaskCompletion("title","body"),false);
+    assert.equal(await api.requestDesktopPermission(),"denied");assert.equal(requests,1);
+    global.window.isSecureContext=false;assert.equal(api.desktopPermission(),"unsupported");
+  }finally{if(before===undefined)delete global.window;else global.window=before;}
+});
+
+test("Trash hides individual chats and entire projects, persists safely and restores without touching session data",()=>{
+  const { parseTrash, projectKey, visibleSessions, updateTrash }=require("../lib/ui/session-trash.ts");
+  const sessions=[{id:"one",cwd:"/fixture/alpha"},{id:"two",cwd:"/fixture/alpha/"},{id:"three",cwd:"/fixture/beta"},{id:"four",cwd:"C:\\Projects\\App"}];
+  const chat={kind:"chat",id:"one",title:"First",cwd:"/fixture/alpha"};
+  const project={kind:"project",id:projectKey("/fixture/alpha/"),title:"Alpha",cwd:"/fixture/alpha/"};
+  let trash=updateTrash([],chat);
+  assert.deepEqual(visibleSessions(sessions,trash).map(s=>s.id),["two","three","four"]);
+  trash=updateTrash(trash,project);
+  assert.deepEqual(visibleSessions(sessions,trash).map(s=>s.id),["three","four"]);
+  trash=parseTrash(JSON.stringify([...trash,project,null,{kind:"invalid"}]));
+  assert.equal(trash.length,2);
+  trash=updateTrash(trash,project,true);
+  assert.deepEqual(visibleSessions(sessions,trash).map(s=>s.id),["two","three","four"]);
+  trash=updateTrash(trash,chat,true);
+  assert.deepEqual(visibleSessions(sessions,trash),sessions);
+  assert.equal(projectKey("C:\\Projects\\App"),projectKey("c:/projects/app/"));
+  assert.deepEqual(parseTrash("invalid JSON"),[]);
+  assert.equal(sessions.length,4);
+});

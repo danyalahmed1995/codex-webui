@@ -19,7 +19,7 @@ import { confirmSessionNavigation, isLiveStreamActive } from "@/hooks/stream-con
 import { useExecStream } from "@/hooks/useExecStream";
 import { useConfig } from "@/hooks/useConfig";
 import { useSkills } from "@/hooks/useSkills";
-import { pendingUserInputs, sendUserInput } from "@/lib/ui/user-input";
+import { buildInputReceipt, pendingUserInputs, sendUserInput } from "@/lib/ui/user-input";
 import { useActiveSession } from "@/stores/active-session";
 import { ArrowUp, Square, CornerDownLeft, History, Sparkles } from "lucide-react";
 import { SlashCommandMenu } from "./SlashCommandMenu";
@@ -190,9 +190,11 @@ export function Composer() {
       answerLock.current = true;
       setSendingAnswer(true);
       setAnswerError(null);
-      void sendUserInput({ interactionId: asyncQuestion.interactionId, text: prompt })
+      const body = { interactionId: asyncQuestion.interactionId, text: prompt };
+      const receipt = buildInputReceipt(asyncQuestion, body);
+      void sendUserInput(body)
         .then(() => {
-          dispatchEvent({ type: "input.resolved", interactionId: asyncQuestion.interactionId, resolution: "answered" });
+          dispatchEvent({ type: "input.resolved", interactionId: asyncQuestion.interactionId, resolution: "answered", receipt });
           // Clear only the submitted draft, never text typed in another session.
           setDrafts(previous => previous[draftKey] === value ? { ...previous, [draftKey]: "" } : previous);
         })
