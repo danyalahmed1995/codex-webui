@@ -1,113 +1,102 @@
 "use client";
 
-/**
- * useExecStream — POST /api/exec，解析 SSE 流，dispatch 到 active-session reducer。
- *
- * 调用方负责构造 ExecRequest，hook 内部管理 AbortController。
- * 返回 { run, abort, isRunning }。
- */
-
-import { useCallback, useState } from "react";
+import { useCallback } from "react";
+import { useSWRConfig } from "swr";
 import type { ExecRequest } from "@/types/api";
 import { useActiveSession } from "@/stores/active-session";
 import { consumeSseStream } from "./sse-client";
-import {
-  abortActiveStream,
-  claimActiveStream,
-  isActiveStream,
-  releaseActiveStream,
-} from "./stream-controller";
+import { abortActiveStream, claimActiveStream, canDispatchStream, isActiveStream, isLiveStreamActive, releaseActiveStream, setStreamKind } from "./stream-controller";
 import { fetchUsageSnapshot } from "./useUsageRefresh";
 
 let pendingUserMessageCounter = 0;
-
-function pendingUserMessageId(): string {
-  return `pending-user-${Date.now()}-${pendingUserMessageCounter++}`;
-}
-
 export function useExecStream() {
-  const { dispatch, dispatchEvent } = useActiveSession();
-  const [isRunning, setIsRunning] = useState(false);
+  const { state, dispatch, dispatchEvent } = useActiveSession();
+  const { mutate } = useSWRConfig();
 
-  const run = useCallback(
-    async (req: ExecRequest) => {
-      const controller = new AbortController();
-      claimActiveStream(controller);
-      let streamedSessionId = req.resumeSessionId;
-
-      // 新会话从空状态开始；续接会话保留已回放的历史时间线。
-      // 两种情况都在请求发出前进入 running，避免 app-server 初始化期间退回欢迎页。
-      dispatch({ type: "START_EXECUTION", resumeSessionId: req.resumeSessionId ?? null });
-      // app-server 的实时通知不保证回传用户输入；先本地显示，避免在启动期间遗漏本轮消息。
-      dispatch({
-        type: "ADD_PENDING_USER_MESSAGE",
-        item: { id: pendingUserMessageId(), type: "user_message", text: req.prompt },
-        timestamp: new Date().toISOString(),
+  const run = useCallback(async (req: ExecRequest) => {
+    // Protect double-clicks and multiple composer entry points before React rerenders.
+    if (isLiveStreamActive() || state.isReplayLoading) return;
+    const controller = new AbortController();
+    claimActiveStream(controller, "exec");
+    let streamedSessionId = req.resumeSessionId;
+    let terminal = false;
+    let receivedUsage = false;
+    let startedThread = false;
+    let delta: { itemId: string; delta: string } | null = null;
+    let deltaTimer: ReturnType<typeof setTimeout> | undefined;
+    const flushDelta = () => {
+      if (deltaTimer) clearTimeout(deltaTimer);
+      deltaTimer = undefined;
+      if (delta && canDispatchStream(controller)) dispatchEvent({ type: "agent.delta", ...delta });
+      delta = null;
+    };
+    dispatch({ type: "START_EXECUTION", resumeSessionId: req.resumeSessionId ?? null });
+    dispatch({
+      type: "ADD_PENDING_USER_MESSAGE",
+      item: { id: `pending-user-${Date.now()}-${pendingUserMessageCounter++}`, type: "user_message", text: req.prompt },
+      timestamp: new Date().toISOString(),
+    });
+    try {
+      const response = await fetch("/api/exec", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify(req), signal: controller.signal,
       });
-
-      setIsRunning(true);
-
-      try {
-        const response = await fetch("/api/exec", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(req),
-          signal: controller.signal,
-        });
-
-        if (!response.ok) {
-          const err = await response.json().catch(() => ({ error: "request failed" }));
-          dispatchEvent({
-            type: "error",
-            message: err.error || `HTTP ${response.status}`,
-          });
+      if (!canDispatchStream(controller)) return;
+      if (!response.ok) {
+        const err = await response.json().catch(() => ({ error: "request failed" }));
+        if (canDispatchStream(controller)) dispatchEvent({ type: "error", message: err.error || `HTTP ${response.status}` });
+        return;
+      }
+      await consumeSseStream(response, event => {
+        if (!canDispatchStream(controller)) return;
+        if (event.type === "agent.delta") {
+          if (delta && delta.itemId !== event.itemId) flushDelta();
+          delta = { itemId: event.itemId, delta: (delta?.delta ?? "") + event.delta };
+          if (!deltaTimer) deltaTimer = setTimeout(flushDelta, 100);
           return;
         }
-
-        await consumeSseStream(
-          response,
-          (event) => {
-            if (event.type === "thread.started") {
-              streamedSessionId = event.thread_id;
-              // 新会话的首轮完成后也应能直接续接；ephemeral 会话没有可恢复的 rollout。
-              if (!req.ephemeral) {
-                dispatch({ type: "SET_RESUME", sessionId: event.thread_id });
-              }
-            }
-            dispatchEvent(event);
-          },
-          controller.signal,
-        );
-
-        // exec 的公开 JSON 流不含底层 token_count；结束后从 rollout 补齐权威快照。
-        if (streamedSessionId && !controller.signal.aborted) {
-          try {
-            const snapshot = await fetchUsageSnapshot(streamedSessionId, controller.signal);
-            dispatchEvent({ type: "usage.updated", snapshot });
-          } catch {
-            // rollout 可能仍在落盘；顶部刷新按钮可稍后重试。
-          }
+        flushDelta();
+        if (event.type === "thread.started") {
+          startedThread = true;
+          streamedSessionId = event.thread_id;
+          if (!req.ephemeral) dispatch({ type: "SET_RESUME", sessionId: event.thread_id });
         }
-      } catch (err) {
-        if (controller.signal.aborted) {
-          if (isActiveStream(controller)) dispatch({ type: "ABORT" });
-        } else {
-          dispatchEvent({
-            type: "error",
-            message: err instanceof Error ? err.message : String(err),
-          });
+        if (event.type === "usage.updated" && event.snapshot.totalUsage) receivedUsage = true;
+        if (event.type === "turn.completed" || event.type === "turn.failed" || event.type === "turn.aborted" || (event.type === "error" && event.severity !== "warning")) {
+          terminal = true;
         }
-      } finally {
-        setIsRunning(false);
+        dispatchEvent(event);
+      }, controller.signal);
+      flushDelta();
+      if (!canDispatchStream(controller)) return;
+      if (!terminal) {
+        dispatchEvent({ type: "error", message: "Codex disconnected before completing the turn. Reopen the conversation to recover saved progress." });
+      }
+      // Live app-server usage is authoritative. Only scan the rollout when it was absent.
+      if (!receivedUsage && streamedSessionId && !req.ephemeral && terminal) {
+        setStreamKind(controller, "usage");
+        const timeout = setTimeout(() => controller.abort(), 5000);
+        try {
+          const snapshot = await fetchUsageSnapshot(streamedSessionId, controller.signal);
+          if (canDispatchStream(controller)) dispatch({ type: "REFRESH_SESSION_USAGE", sessionId: streamedSessionId, snapshot });
+        } catch { /* inspector allows a manual retry */ }
+        finally { clearTimeout(timeout); }
+      }
+    } catch (error) {
+      if (canDispatchStream(controller)) {
+        dispatchEvent({ type: "error", message: error instanceof Error ? error.message : String(error) });
+      }
+    } finally {
+      flushDelta();
+      if (isActiveStream(controller)) {
+        if (controller.signal.aborted && !terminal) dispatch({ type: "ABORT" });
         releaseActiveStream(controller);
       }
-    },
-    [dispatch, dispatchEvent],
-  );
+      if (startedThread && !req.ephemeral) {
+        void mutate(key => typeof key === "string" && key.startsWith("/api/sessions?"));
+      }
+    }
+  }, [dispatch, dispatchEvent, mutate, state.isReplayLoading]);
 
-  const abort = useCallback(() => {
-    abortActiveStream();
-  }, []);
-
-  return { run, abort, isRunning };
+  return { run, abort: abortActiveStream, isRunning: !state.isReplay && state.status === "running" };
 }

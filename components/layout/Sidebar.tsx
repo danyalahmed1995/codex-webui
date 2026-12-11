@@ -12,7 +12,7 @@ import { AppearanceSettings } from "@/components/theme/AppearanceSettings";
 import { useActiveSession } from "@/stores/active-session";
 import { SquarePen, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useState } from "react";
-import { abortActiveStream } from "@/hooks/stream-controller";
+import { confirmSessionNavigation } from "@/hooks/stream-controller";
 import codexLogo from "@/logo/codex-color.svg";
 import { useLanguage } from "@/components/i18n/LanguageProvider";
 
@@ -22,7 +22,7 @@ export function Sidebar() {
   const [collapsed, setCollapsed] = useState(false);
 
   const newSession = () => {
-    abortActiveStream();
+    if (!confirmSessionNavigation()) return;
     dispatch({ type: "RESET" });
     dispatch({ type: "SET_RESUME", sessionId: null });
   };

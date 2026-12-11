@@ -60,7 +60,7 @@ export function TurnStatusCard({ entry }: TurnStatusCardProps) {
     <div className="timeline-item flex items-center gap-2 py-1.5 px-2">
       <div className="h-px flex-1 bg-[hsl(var(--overlay)/0.05)] min-w-4" />
       <span className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-[hsl(var(--danger))]">
-        <span>failed</span>
+        <span>{entry.status === "aborted" ? "stopped" : "failed"}</span>
         {startedStr && (
           <span className="text-[hsl(var(--muted-foreground))] normal-case">
             · {startedStr}

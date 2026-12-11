@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 const SESSION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ): Promise<Response> {
   const { id } = await params;
@@ -22,7 +22,7 @@ export async function GET(
     return Response.json({ error: "session not found" }, { status: 404 });
   }
 
-  const snapshot = await readLatestUsageSnapshot(filePath);
+  const snapshot = await readLatestUsageSnapshot(filePath, request.signal);
   if (!snapshot) {
     return Response.json({ error: "usage data not available yet" }, { status: 404 });
   }

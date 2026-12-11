@@ -13,7 +13,7 @@ export async function POST(request: NextRequest): Promise<Response> {
   } catch {
     return Response.json({ error: "invalid json body" }, { status: 400 });
   }
-  if (!body.interactionId || !body.answers || typeof body.answers !== "object") {
+  if (!body || typeof body.interactionId !== "string" || !body.interactionId || !body.answers || typeof body.answers !== "object" || Array.isArray(body.answers) || !Object.values(body.answers).every(value => typeof value === "string" || (Array.isArray(value) && value.every(answer => typeof answer === "string")))) {
     return Response.json({ error: "interactionId and answers are required" }, { status: 400 });
   }
 

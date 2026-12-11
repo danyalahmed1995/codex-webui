@@ -37,7 +37,8 @@ function Meter({ label, percent, detail }: { label: string; percent: number; det
 function RateWindow({ label, limit }: { label: string; limit: NonNullable<RateLimits["primary"]> }) {
   const { locale } = useLanguage();
   const reset = limit.resetsAt ? new Date(limit.resetsAt * 1000).toLocaleString(locale, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : undefined;
-  return <Meter label={label} percent={limit.usedPercent} detail={reset ? `Resets ${reset}` : undefined}/>;
+  const stale = Boolean(limit.resetsAt && limit.resetsAt * 1000 <= Date.now());
+  return <Meter label={label} percent={limit.usedPercent} detail={reset ? stale ? `Last snapshot · reset time passed (${reset})` : `Resets ${reset}` : undefined}/>;
 }
 
 async function fetchGit(url: string): Promise<GitStatus> {

@@ -9,7 +9,7 @@
  * 压缩文件：.jsonl.zst（7 天以上自动压缩）
  */
 
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { homedir } from "node:os";
 
@@ -79,53 +79,39 @@ export function parseTimestampFromFilename(name: string): string | null {
  * 根据 session_id 查找 rollout 文件路径。
  * 递归搜索 sessions 与 archived_sessions，优先 .jsonl（未压缩）。
  */
-export function findRolloutFile(sessionId: string): string | null {
-  const roots = [sessionsRoot(), archivedSessionsRoot()];
-  for (const root of roots) {
-    if (!existsSync(root)) continue;
-    const found = findFileBySessionId(root, sessionId);
-    if (found) return found;
-  }
-  return null;
-}
-
-/** 递归查找包含指定 session_id 的文件，优先 plain */
-function findFileBySessionId(dir: string, sessionId: string): string | null {
-  let plain: string | null = null;
-  let compressed: string | null = null;
-
-  const walk = (d: string) => {
-    let entries: string[];
+/** Walk real directories only: a symlink loop or unrelated tree must not stall history. */
+export function* walkRolloutFiles(root: string, limit = 10000): Iterable<string> {
+  const pending = [root];
+  let visited = 0;
+  let count = 0;
+  while (pending.length && count < limit && visited < 20000) {
+    const dir = pending.pop()!;
+    visited++;
     try {
-      entries = readdirSync(d);
-    } catch {
-      return;
-    }
-    for (const entry of entries) {
-      const full = path.join(d, entry);
-      let st;
-      try {
-        st = statSync(full);
-      } catch {
-        continue;
-      }
-      if (st.isDirectory()) {
-        walk(full);
-      } else if (isRolloutFile(entry)) {
-        const id = parseSessionIdFromFilename(entry);
-        if (id === sessionId) {
-          if (isCompressed(entry)) {
-            compressed ??= full;
-          } else {
-            plain ??= full;
-          }
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        if (entry.isSymbolicLink()) continue;
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) pending.push(full);
+        else if (entry.isFile() && isRolloutFile(entry.name)) {
+          yield full;
+          if (++count >= limit) return;
         }
       }
-    }
-  };
+    } catch { /* archive may be moved or removed during indexing */ }
+  }
+}
 
-  walk(dir);
-  return plain ?? compressed;
+export function findRolloutFile(sessionId: string): string | null {
+  if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(sessionId)) return null;
+  let compressed: string | null = null;
+  for (const root of [sessionsRoot(), archivedSessionsRoot()]) {
+    for (const file of walkRolloutFiles(root)) {
+      if (parseSessionIdFromFilename(path.basename(file))?.toLowerCase() !== sessionId.toLowerCase()) continue;
+      if (!isCompressed(file)) return file;
+      compressed ??= file;
+    }
+  }
+  return compressed;
 }
 
 /** 获取文件 mtime（ISO 字符串） */

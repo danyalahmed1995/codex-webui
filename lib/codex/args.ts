@@ -99,9 +99,16 @@ export const VALID_APPROVALS: readonly ApprovalPolicy[] = [
 ] as const;
 
 /** 校验 ExecRequest 字段合法性，返回错误消息或 null */
-export function validateExecRequest(req: Partial<ExecRequest>): string | null {
-  if (!req.prompt || !req.prompt.trim()) return "prompt is required";
-  if (!req.cwd) return "cwd is required";
+export function validateExecRequest(req: Partial<ExecRequest> | null): string | null {
+  if (!req || typeof req !== "object" || Array.isArray(req)) return "request must be an object";
+  if (typeof req.prompt !== "string" || !req.prompt.trim()) return "prompt is required";
+  if (typeof req.cwd !== "string" || !req.cwd.trim() || req.cwd.includes("\0")) return "cwd is required";
+  if (req.model !== undefined && typeof req.model !== "string") return "invalid model";
+  if (req.effort !== undefined && typeof req.effort !== "string") return "invalid effort";
+  if (req.collaborationMode !== undefined && !["default", "plan"].includes(req.collaborationMode)) return "invalid collaboration mode";
+  if (req.resumeSessionId !== undefined && (typeof req.resumeSessionId !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(req.resumeSessionId))) return "invalid session id";
+  if (req.ephemeral !== undefined && typeof req.ephemeral !== "boolean") return "invalid ephemeral flag";
+
   if (!req.sandbox || !VALID_SANDBOXES.includes(req.sandbox)) {
     return `invalid sandbox: ${req.sandbox}`;
   }

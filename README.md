@@ -83,7 +83,7 @@ It runs entirely locally. No server to deploy, no auth, no remote access — the
 | **Code highlighting** | Token colors match VSCode Dark+ / Light+ themes, verified for keywords, functions, strings, numbers, built-ins, and parameters. |
 | **Response images** | Markdown images use bounded, theme-aware rendering. Local images under `~/.codex/visualizations/` are served through a guarded read-only endpoint; blocked or missing images show a compact fallback instead of a broken element. |
 | **Virtual scrolling** | `@tanstack/react-virtual` with dynamic measurement keeps long sessions (hundreds of events) smooth. |
-| **Abort** | Stop button (or closing the tab) aborts the fetch, kills the codex child process, and leaves the partial rollout on disk for resume. |
+| **Abort** | Stop button (or closing the tab after confirming the browser warning) aborts the fetch, terminates the codex child process, and leaves the partial rollout on disk for resume. |
 | **Appearance** | Persistent light/dark/system theme, independently configurable blur, animations and decorative effects, plus one-click performance mode. |
 | **Git inspector** | Toggleable panel reads the selected working directory's actual Git branch and counts staged, unstaged and untracked changes without modifying the repository. Refreshes while open and can display recorded session patches. |
 | **Interface language** | Follows the system by default, with Simplified Chinese and English overrides. The compact language menu applies immediately, persists in `localStorage`, and updates the document language. |
@@ -185,11 +185,20 @@ protection globally.
 
 Model, reasoning effort, collaboration mode, sandbox, approval policy, and the working directory are saved per session to `localStorage` under `codex-webui-prefs-v3` and shared across all UI panels via SWR. The interface language is stored independently under `codex-webui-language` as `system`, `zh-CN`, or `en`.
 
+## Reliability and performance
+
+- Active executions are protected by a confirmation before conversation navigation, and the browser warns before reloading or closing the tab. This does not make jobs independent of the browser.
+- The composer retains unsent drafts when switching conversations within the same page; drafts are not persisted across browser reloads.
+- History replay must finish before sending a new prompt. The session index caches unchanged rollout metadata, tolerates damaged/duplicate files, and offers incremental loading in the sidebar.
+- Live assistant text is coalesced for rendering, and command starts are reconciled with their completed items. Interrupted or disconnected executions are not reported as successful.
+- Account usage comes from supported live notifications; old reset timestamps are explicitly labeled as historical snapshots.
+
 ## Known limitations
 
 - **Structured questions require Plan mode.** Codex exposes `request_user_input` in Plan mode; Default mode executes tasks directly. Permission approvals are routed to Codex's automatic reviewer rather than rendered as user cards.
 - **Windows `.cmd` shim.** If codex is installed via npm on Windows, the app prefers launching `codex.js` through `node` to avoid `.cmd` shim / `shell:true` security issues. If that fails, set `CODEX_BIN` to the real executable.
 - **Single user.** No authentication, no multi-tenant isolation. Bind is `127.0.0.1` only.
+- **Single active stream per page.** Switching conversations during a live execution requires confirmation and stops the task. Background jobs and simultaneous execution across conversations are not implemented.
 - **Rollout read-only.** The UI never writes to `~/.codex/sessions/`; codex is the sole writer. Archived `.jsonl.zst` files are decompressed on the fly using native Node.js Zstandard when available, otherwise `fzstd`.
 - **Inspector metadata.** Historical session diffs and sources depend on available structured events. Subagent completion counts are not inferred when completion events are missing. Live Git counts are working-tree changes, not a count of files changed by Codex alone.
 

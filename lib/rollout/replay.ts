@@ -69,8 +69,9 @@ export async function* replayRollout(
   // 用 Set 跟踪已显示的推理文本，避免同一推理显示两次。
   const seenReasoningTexts = new Set<string>();
 
-  for await (const line of readRolloutLines(filePath)) {
+  for await (const line of readRolloutLines(filePath, signal)) {
     if (signal?.aborted) return;
+    if (!line.payload || typeof line.payload !== "object" || Array.isArray(line.payload)) continue;
 
     const events = mapLineToEvents(line, genId, {
       getUsage: () => pendingUsage,

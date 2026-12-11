@@ -314,6 +314,9 @@ export interface ItemCompletedEvent {
   timestamp?: string;
 }
 
+export interface ItemUpdatedEvent { type: "item.updated"; item: ResponseItem; timestamp?: string }
+export interface AgentDeltaEvent { type: "agent.delta"; itemId: string; delta: string }
+
 export interface TurnCompletedEvent {
   type: "turn.completed";
   usage: Usage;
@@ -323,6 +326,10 @@ export interface TurnCompletedEvent {
   completedAt?: number;
   /** turn 持续时长（毫秒，回放来自 task_complete.duration_ms） */
   durationMs?: number;
+}
+
+export interface TurnAbortedEvent {
+  type: "turn.aborted";
 }
 
 export interface TurnFailedEvent {
@@ -346,8 +353,11 @@ export type CodexEvent =
   | ThreadStartedEvent
   | TurnStartedEvent
   | ItemCompletedEvent
+  | ItemUpdatedEvent
+  | AgentDeltaEvent
   | TurnCompletedEvent
   | TurnFailedEvent
+  | TurnAbortedEvent
   | ErrorEvent;
 
 // ---------------------------------------------------------------------------

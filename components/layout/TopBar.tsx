@@ -13,7 +13,7 @@ export function TopBar({ inspectorOpen, onToggleInspector }: { inspectorOpen: bo
   const { sessions } = useSessionList();
   const activeId = state.resumeSessionId || state.threadId;
   const title = sessions.find(session => session.id === activeId)?.preview || (activeId ? "Conversation" : "New session");
-  const running = state.status === "running";
+  const running = state.status === "running" || state.isReplayLoading;
   const statusColor = {
     idle: "text-muted-foreground",
     running: "text-[hsl(var(--primary))]",
@@ -31,7 +31,7 @@ export function TopBar({ inspectorOpen, onToggleInspector }: { inspectorOpen: bo
       <div className="flex shrink-0 items-center gap-3">
         <div className={`flex items-center gap-1.5 text-[11px] capitalize ${statusColor}`}>
           {running ? <Loader2 className="h-3 w-3 animate-spin"/> : <Circle className="h-2 w-2 fill-current"/>}
-          {state.status}
+          {state.isReplayLoading ? "Loading history" : state.status}
         </div>
         {state.isReplay && <span className="hidden sm:inline rounded-md bg-[hsl(var(--overlay)/0.06)] px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-muted-foreground">Replay</span>}
         {running && <button onClick={abortActiveStream} className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-[hsl(var(--danger))] hover:bg-[hsl(var(--danger)/0.12)] focus-ring"><Square className="h-3 w-3 fill-current"/>Stop</button>}

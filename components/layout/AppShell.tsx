@@ -26,10 +26,16 @@ import { Composer } from "@/components/session/Composer";
 import { DiffViewerDialog } from "@/components/diff/DiffViewerDialog";
 import { Toaster } from "@/components/ui/Toaster";
 import type { FileChangeItem } from "@/types/api";
+import { isLiveStreamActive } from "@/hooks/stream-controller";
 import { useActiveSession } from "@/stores/active-session";
 
 export function AppShell() {
   const { state } = useActiveSession();
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => { if (isLiveStreamActive()) { event.preventDefault(); event.returnValue = ""; } };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, []);
   const showcase = useShowcaseMode();
   const inspectorKey = showcase ? "codex-webui-showcase-inspector" : "codex-webui-inspector";
   const [inspectorOpen, setInspectorOpen] = useState(false);
@@ -60,6 +66,7 @@ export function AppShell() {
             <main className="flex-1 min-h-0 overflow-hidden">
               {hasContent ? <SessionView onOpenDiff={openDiff} /> : <EmptyState />}
             </main>
+            {state.error && <div role="alert" className="mx-4 mb-2 max-h-32 overflow-y-auto rounded-lg border border-[hsl(var(--danger)/0.3)] bg-[hsl(var(--danger)/0.08)] px-3 py-2 text-sm whitespace-pre-wrap break-words">{state.error}</div>}
             <Composer />
           </div>
           {inspectorOpen && <>

@@ -20,15 +20,15 @@ export async function GET(
     return Response.json({ error: "session not found" }, { status: 404 });
   }
 
-  return createSseResponse(async (emit) => {
+  return createSseResponse(async (emit, signal) => {
     try {
-      for await (const event of replayRollout(filePath, request.signal)) {
-        if (request.signal.aborted) break;
-        emit(event as SseEvent);
+      for await (const event of replayRollout(filePath, signal)) {
+        if (signal.aborted) break;
+        await emit(event as SseEvent);
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      emit({ type: "error", message });
+      await emit({ type: "error", message });
     }
   }, request.signal);
 }

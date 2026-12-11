@@ -29,32 +29,36 @@ export const initialState: ActiveSessionState = {
   hasUsageSnapshot: false,
   error: null,
   isReplay: false,
+  isReplayLoading: false,
   resumeSessionId: null,
 };
-
-let turnCounter = 0;
 
 export function reducer(state: ActiveSessionState, action: Action): ActiveSessionState {
   switch (action.type) {
     case "EVENT":
       return handleEvent(state, action.event);
 
+    case "EVENT_BATCH":
+      return handleEventBatch(state, action.events);
+
+    case "REFRESH_SESSION_USAGE":
+      if ((state.threadId ?? state.resumeSessionId) !== action.sessionId || state.isReplayLoading || state.status === "running") return state;
+      // A manual refresh reads historical rollout data, never account-wide live limits.
+      return handleEvent(state, { type: "usage.updated", snapshot: { ...action.snapshot, rateLimits: undefined } });
+
     case "ABORT":
-      return {
-        ...state,
-        status: state.status === "running" ? "aborted" : state.status,
-      };
+      return finishInterrupted(state, state.status === "failed" ? "failed" : "aborted");
+
 
     case "RESET":
-      turnCounter = 0;
       return { ...initialState, rateLimits: state.rateLimits };
 
     case "START_REPLAY":
-      turnCounter = 0;
       return {
         ...initialState,
         status: "running",
         isReplay: true,
+        isReplayLoading: true,
         // 速率限制是账号级实时状态，不应随历史会话切换而回退。
         rateLimits: state.rateLimits,
         resumeSessionId: state.resumeSessionId,
@@ -63,6 +67,7 @@ export function reducer(state: ActiveSessionState, action: Action): ActiveSessio
     case "FINISH_REPLAY":
       return {
         ...state,
+        isReplayLoading: false,
         status: state.status === "running" ? "completed" : state.status,
         // 历史 rollout 偶尔缺少 turn.completed；回放已结束就不能继续显示为实时运行中。
         timeline: state.timeline.map((entry) =>
@@ -79,11 +84,11 @@ export function reducer(state: ActiveSessionState, action: Action): ActiveSessio
           status: "running",
           error: null,
           isReplay: false,
+          isReplayLoading: false,
           resumeSessionId: action.resumeSessionId,
         };
       }
 
-      turnCounter = 0;
       return {
         ...initialState,
         status: "running",
@@ -142,13 +147,24 @@ function handleEvent(state: ActiveSessionState, event: SseEvent): ActiveSessionS
           ...state.timeline,
           {
             kind: "turn",
-            id: `turn_${turnCounter++}`,
+            id: `turn_${state.timeline.length}`,
             status: "running",
             startedAt: event.startedAt,
           },
         ],
       };
 
+    case "agent.delta": {
+      const index = state.timeline.findIndex(entry => entry.kind === "item" && entry.item.id === event.itemId && entry.item.type === "agent_message");
+      const entry = state.timeline[index];
+      if (entry?.kind === "item" && entry.item.type === "agent_message") {
+        const timeline = [...state.timeline];
+        timeline[index] = { ...entry, item: { ...entry.item, text: entry.item.text + event.delta } };
+        return { ...state, timeline };
+      }
+      return handleEvent(state, { type: "item.updated", item: { id: event.itemId, type: "agent_message", text: event.delta } });
+    }
+    case "item.updated":
     case "item.completed": {
       const completedEntry = {
         kind: "item" as const,
@@ -171,6 +187,15 @@ function handleEvent(state: ActiveSessionState, event: SseEvent): ActiveSessionS
           }
         }
       }
+      // Live start/delta/completion share an item ID. Replace, don't duplicate.
+      if (!state.isReplay) {
+        const index = state.timeline.findIndex(entry => entry.kind === "item" && entry.item.id === event.item.id);
+        if (index >= 0) {
+          const timeline = [...state.timeline];
+          timeline[index] = completedEntry;
+          return { ...state, timeline };
+        }
+      }
       return {
         ...state,
         timeline: [
@@ -181,7 +206,7 @@ function handleEvent(state: ActiveSessionState, event: SseEvent): ActiveSessionS
     }
 
     case "turn.completed": {
-      const timeline = [...state.timeline];
+      const timeline = state.timeline.map(entry => entry.kind === "item" && entry.pendingUserMessage ? { ...entry, pendingUserMessage: undefined } : entry);
       for (let i = timeline.length - 1; i >= 0; i--) {
         const entry = timeline[i];
         if (entry.kind === "turn") {
@@ -209,11 +234,14 @@ function handleEvent(state: ActiveSessionState, event: SseEvent): ActiveSessionS
       };
     }
 
+    case "turn.aborted":
+      return finishInterrupted(state, "aborted");
+
     case "turn.failed": {
-      const timeline = [...state.timeline];
+      const timeline = state.timeline.map(entry => entry.kind === "item" && entry.pendingUserMessage ? { ...entry, pendingUserMessage: undefined } : entry);
       for (let i = timeline.length - 1; i >= 0; i--) {
         const entry = timeline[i];
-        if (entry.kind === "turn") {
+        if (entry.kind === "turn" && entry.status === "running") {
           timeline[i] = {
             ...entry,
             status: "failed",
@@ -235,7 +263,7 @@ function handleEvent(state: ActiveSessionState, event: SseEvent): ActiveSessionS
       if (state.isReplay) return state;
       return {
         ...state,
-        rateLimits: event.rateLimits,
+        rateLimits: { ...state.rateLimits, ...event.rateLimits },
       };
 
     case "usage.updated":
@@ -255,12 +283,8 @@ function handleEvent(state: ActiveSessionState, event: SseEvent): ActiveSessionS
       };
 
     case "error":
-      return {
-        ...state,
-        error: event.message,
-        // 非致命警告（如 skills context budget 截断）不将 session 状态置为 failed
-        status: event.severity === "warning" ? state.status : "failed",
-      };
+      return { ...(event.severity === "warning" ? state : finishInterrupted(state, "failed")), error: event.message };
+
 
     default:
       return state;
@@ -275,4 +299,29 @@ function addUsage(a: Usage, b: Usage): Usage {
     output_tokens: a.output_tokens + b.output_tokens,
     reasoning_output_tokens: a.reasoning_output_tokens + b.reasoning_output_tokens,
   };
+}
+
+function finishInterrupted(state: ActiveSessionState, status: "failed" | "aborted"): ActiveSessionState {
+  const active = state.status === "running" || state.isReplayLoading;
+  const timeline = state.timeline.map(entry => entry.kind === "turn" && entry.status === "running"
+    ? { ...entry, status }
+    : entry.kind === "item" && entry.pendingUserMessage ? { ...entry, pendingUserMessage: undefined }
+    : entry.kind === "item" && entry.item.type === "command_execution" && entry.item.status === "in_progress" ? { ...entry, item: { ...entry.item, status: "completed" as const } } : entry);
+  return { ...state, timeline, isReplayLoading: false, status: status === "failed" || active ? status : state.status };
+}
+
+function handleEventBatch(state: ActiveSessionState, events: SseEvent[]): ActiveSessionState {
+  let next = state;
+  let appended: ActiveSessionState["timeline"] = [];
+  const flush = () => {
+    if (appended.length) next = { ...next, timeline: [...next.timeline, ...appended] };
+    appended = [];
+  };
+  for (const event of events) {
+    if (event.type === "item.completed" && event.item.type !== "user_message") {
+      appended.push({ kind: "item", id: event.item.id, item: event.item, timestamp: event.timestamp });
+    } else { flush(); next = handleEvent(next, event); }
+  }
+  flush();
+  return next;
 }

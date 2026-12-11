@@ -80,7 +80,7 @@ export function projectName(p: string): string {
 export function isStandaloneConversationCwd(p: string): boolean {
   if (!p) return false;
   const normalized = p.replace(/\//g, "\\").replace(/\\+$/, "");
-  return /^[a-z]:\\users\\[^\\]+\\documents\\codex\\.+/i.test(normalized);
+  return /^[a-z]:\\users\\[^\\]+\\documents\\codex\\.+/i.test(normalized) || /^\/Users\/[^/]+\/Documents\/Codex\/\d{4}-\d{2}-\d{2}(?:\/|$)/i.test(p);
 }
 
 /**

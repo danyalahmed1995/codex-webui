@@ -35,7 +35,7 @@ import {
  *   running turn 同样附加 turnMeta，渲染「执行中」始终展开。
  */
 type DisplayEntry =
-  | { kind: "turn"; id: string; status: "running" | "failed"; startedAt?: number; completedAt?: number; durationMs?: number }
+  | { kind: "turn"; id: string; status: "running" | "failed" | "aborted"; startedAt?: number; completedAt?: number; durationMs?: number }
   | { kind: "item"; id: string; item: ResponseItem; timestamp?: string; showHeader: boolean }
   | { kind: "response_block"; id: string; processItems: ResponseItem[]; finalMessage?: ResponseItem; timestamp?: string; turnMeta?: TurnMeta };
 
@@ -73,6 +73,7 @@ export function EventTimeline({ onOpenDiff }: EventTimelineProps) {
    * running turn 始终展开（实时显示进度），不受此 Set 控制。
    */
   const [expandedTurns, setExpandedTurns] = useState<Set<string>>(new Set());
+  useEffect(() => setExpandedTurns(new Set()), [state.resumeSessionId]);
   const toggleTurn = useCallback((turnId: string) => {
     setExpandedTurns((prev) => {
       const next = new Set(prev);
@@ -156,7 +157,7 @@ export function EventTimeline({ onOpenDiff }: EventTimelineProps) {
       // turn 边界：flush + 输出 turn 状态行（仅 running/failed）+ 开启新 block
       if (e.kind === "turn") {
         flushBlock();
-        if (e.status === "running" || e.status === "failed") {
+        if (e.status === "running" || e.status === "failed" || e.status === "aborted") {
           // running/failed：渲染 TurnStatusCard 分隔线
           result.push({
             kind: "turn",

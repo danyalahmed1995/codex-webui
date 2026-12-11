@@ -15,6 +15,7 @@
  */
 
 import { useState, useCallback, useRef, useEffect, useMemo } from "react";
+import { confirmSessionNavigation, isLiveStreamActive } from "@/hooks/stream-controller";
 import { useExecStream } from "@/hooks/useExecStream";
 import { useConfig } from "@/hooks/useConfig";
 import { useSkills } from "@/hooks/useSkills";
@@ -36,7 +37,13 @@ export function Composer() {
   const { skills } = useSkills();
   const { run, abort, isRunning } = useExecStream();
   const { state, dispatch } = useActiveSession();
-  const [value, setValue] = useState("");
+  // Keep unsent drafts scoped to the conversation (or new-session directory).
+  const draftKey = state.resumeSessionId || `new:${prefs?.cwd ?? ""}`;
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const value = drafts[draftKey] ?? "";
+  const setValue = useCallback((text: string) => {
+    setDrafts(previous => ({ ...previous, [draftKey]: text }));
+  }, [draftKey]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   // slash 命令菜单状态
@@ -47,7 +54,7 @@ export function Composer() {
   const [skillOpen, setSkillOpen] = useState(false);
   const [skillIndex, setSkillIndex] = useState(0);
 
-  const running = isRunning || state.status === "running";
+  const running = isRunning || state.status === "running" || state.isReplayLoading;
   const disabled = !prefs?.cwd;
   const resumeId = state.resumeSessionId;
 
@@ -127,7 +134,7 @@ export function Composer() {
       // 本地执行命令
       if (cmd.execute === "local") {
         if (cmd.name === "/clear") {
-          abort();
+          if (!confirmSessionNavigation()) return;
           dispatch({ type: "RESET" });
           dispatch({ type: "SET_RESUME", sessionId: null });
         }
@@ -147,7 +154,7 @@ export function Composer() {
         }
       });
     },
-    [abort, dispatch],
+    [dispatch, setValue],
   );
 
   /** 选中某个 skill 后的处理：将末尾的 @<filter> 替换为 @<skill-name> */
@@ -165,12 +172,12 @@ export function Composer() {
         }
       });
     },
-    [value],
+    [value, setValue],
   );
 
   const send = useCallback(() => {
     const prompt = value.trim();
-    if (!prompt || running || disabled || !prefs?.cwd) return;
+    if (!prompt || running || disabled || !prefs?.cwd || isLiveStreamActive()) return;
 
     run({
       prompt,
@@ -184,10 +191,11 @@ export function Composer() {
       resumeSessionId: resumeId ?? undefined,
     });
     setValue("");
-  }, [value, running, disabled, prefs, run, resumeId]);
+  }, [value, running, disabled, prefs, run, resumeId, setValue]);
 
   const onKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
       // skill 菜单打开时优先处理（与 slash 菜单互斥，不会同时打开）
       if (skillOpen && filteredSkills.length > 0) {
         if (e.key === "ArrowDown") {
@@ -325,10 +333,10 @@ export function Composer() {
               value={value}
               onChange={(e) => setValue(e.target.value)}
               onKeyDown={onKeyDown}
-              disabled={disabled}
+              disabled={disabled || state.isReplayLoading || (isRunning && !resumeId)}
               rows={1}
               placeholder={
-                disabled
+                state.isReplayLoading ? "Loading conversation history…" : disabled
                   ? t("composer.setCwd")
                   : resumeId
                     ? t("composer.continue")

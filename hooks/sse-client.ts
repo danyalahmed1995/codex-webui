@@ -1,70 +1,47 @@
-/**
- * SSE 客户端解析工具。
- *
- * fetch + ReadableStream 手动解析 SSE 帧（`data: <json>\n\n`）。
- * EventSource 仅支持 GET，exec 路由是 POST，必须用 fetch。
- */
-
 import type { SseEvent } from "@/types/api";
 
-/**
- * 从 fetch Response 读取 SSE 事件流。
- * @param response fetch 返回的 Response（body 为 ReadableStream）
- * @param onEvent 每个解析出的事件回调
- * @param signal AbortSignal，abort 时停止读取
- */
+/** Cancel a pending reader on abort; never deliver buffered frames from a cancelled stream. */
 export async function consumeSseStream(
-  response: Response,
-  onEvent: (event: SseEvent) => void,
-  signal: AbortSignal,
+  response: Response, onEvent: (event: SseEvent) => void, signal: AbortSignal,
 ): Promise<void> {
   if (!response.body) throw new Error("response has no body");
-
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
-
+  const cancel = () => { void reader.cancel().catch(() => {}); };
+  signal.addEventListener("abort", cancel, { once: true });
+  let reachedEnd = false;
   try {
-    while (true) {
-      if (signal.aborted) break;
+    if (signal.aborted) { cancel(); return; }
+    while (!signal.aborted) {
       const { done, value } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
-
-      // 按双换行切分帧
-      let idx: number;
-      while ((idx = buffer.indexOf("\n\n")) >= 0) {
-        const frame = buffer.slice(0, idx);
-        buffer = buffer.slice(idx + 2);
+      if (signal.aborted) break;
+      buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
+      // Support CRLF and LF without losing delimiters split between chunks.
+      let match: RegExpExecArray | null;
+      while (!signal.aborted && (match = /\r?\n\r?\n/.exec(buffer))) {
+        const frame = buffer.slice(0, match.index);
+        buffer = buffer.slice(match.index + match[0].length);
         const event = parseSseFrame(frame);
         if (event) onEvent(event);
       }
+      if (done) { reachedEnd = true; break; }
     }
-    // 处理尾部残余
-    if (buffer.trim()) {
+    if (!signal.aborted && buffer.trim()) {
       const event = parseSseFrame(buffer);
       if (event) onEvent(event);
     }
   } finally {
+    if (!reachedEnd) cancel();
+    signal.removeEventListener("abort", cancel);
     reader.releaseLock();
   }
 }
-
-/** 解析单个 SSE 帧（可能多行 data:） */
 function parseSseFrame(frame: string): SseEvent | null {
-  const lines = frame.split("\n");
-  const dataLines: string[] = [];
-  for (const line of lines) {
-    if (line.startsWith("data:")) {
-      dataLines.push(line.slice(5).trimStart());
-    }
-  }
-  if (dataLines.length === 0) return null;
-  const jsonStr = dataLines.join("\n");
+  const data = frame.split(/\r?\n/).filter(line => line.startsWith("data:")).map(line => line.slice(5).replace(/^ /, "")).join("\n");
+  if (!data) return null;
   try {
-    return JSON.parse(jsonStr) as SseEvent;
-  } catch {
-    return null;
-  }
+    const value = JSON.parse(data);
+    return value && typeof value === "object" && typeof value.type === "string" ? value as SseEvent : null;
+  } catch { throw new Error("Received a malformed Codex stream event"); }
 }

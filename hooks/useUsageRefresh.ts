@@ -22,7 +22,7 @@ export async function fetchUsageSnapshot(
 }
 
 export function useUsageRefresh() {
-  const { state, dispatchEvent } = useActiveSession();
+  const { state, dispatch } = useActiveSession();
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   const refresh = useCallback(async () => {
@@ -30,12 +30,12 @@ export function useUsageRefresh() {
     setIsRefreshing(true);
     try {
       const snapshot = await fetchUsageSnapshot(state.threadId);
-      dispatchEvent({ type: "usage.updated", snapshot });
+      dispatch({ type: "REFRESH_SESSION_USAGE", sessionId: state.threadId, snapshot });
       return snapshot;
     } finally {
       setIsRefreshing(false);
     }
-  }, [state.threadId, dispatchEvent]);
+  }, [state.threadId, dispatch]);
 
-  return { refresh, isRefreshing, canRefresh: Boolean(state.threadId) };
+  return { refresh, isRefreshing, canRefresh: Boolean(state.threadId) && !state.isReplayLoading && state.status !== "running" };
 }

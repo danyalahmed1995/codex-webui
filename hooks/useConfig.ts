@@ -24,7 +24,12 @@ import type { ConfigResponse, SandboxMode, ApprovalPolicy } from "@/types/api";
 import { useActiveSession } from "@/stores/active-session";
 import { useShowcaseMode } from "@/components/showcase/showcase-context";
 
-const fetcher = (url: string) => fetch(url).then((r) => r.json()) as Promise<ConfigResponse>;
+const fetcher = async (url: string): Promise<ConfigResponse> => {
+  const response = await fetch(url);
+  const data = await response.json();
+  if (!response.ok || !data.defaults || !Array.isArray(data.models) || !Array.isArray(data.efforts)) throw new Error("Could not load Codex configuration");
+  return data;
+};
 
 export interface SessionPrefs {
   /** 偏好结构版本号，用于在 schema 变更时强制同步 config.toml 默认值 */
@@ -74,7 +79,9 @@ function readPrefsStore(
     // 优先读 v3
     const raw = localStorage.getItem(storageKey);
     if (raw) {
-      return JSON.parse(raw) as PrefsStore;
+      const parsed = JSON.parse(raw) as PrefsStore;
+      if (!parsed || !parsed.default || typeof parsed.default.cwd !== "string" || !parsed.sessions || typeof parsed.sessions !== "object" || Array.isArray(parsed.sessions)) return null;
+      return parsed;
     }
     // 迁移 v2 → v3
     const oldRaw = migrateLegacy ? localStorage.getItem(PREFS_KEY_V2) : null;

@@ -1,6 +1,7 @@
 import type {
   ItemCompletedEvent,
   ResponseItem,
+  RateLimits,
   Usage,
   UsageSnapshot,
   UserInputQuestion,
@@ -65,17 +66,19 @@ export function mapAppServerItem(item: UnknownItem): ResponseItem[] {
         cwd: typeof item.cwd === "string" ? item.cwd : undefined,
         aggregated_output: typeof item.aggregatedOutput === "string" ? item.aggregatedOutput : undefined,
         exit_code: typeof item.exitCode === "number" ? item.exitCode : null,
-        status: item.status === "completed" ? "completed" : "in_progress",
+        status: item.status === "inProgress" || item.status === "in_progress" ? "in_progress" : "completed",
       }];
     case "fileChange":
       return (Array.isArray(item.changes) ? item.changes : []).map((raw, index) => {
         const change = raw as Record<string, unknown>;
-        const kind = String(change.kind ?? "update");
+        const detail = typeof change.kind === "object" && change.kind ? change.kind as Record<string, unknown> : undefined;
+        const kind = String(detail?.type ?? change.kind ?? "update");
         return {
           id: `${id}:${index}`,
           type: "file_change" as const,
-          change: kind === "add" ? "create" as const : kind === "delete" ? "delete" as const : "edit" as const,
-          path: String(change.path ?? ""),
+          change: kind === "add" ? "create" as const : kind === "delete" ? "delete" as const : typeof detail?.move_path === "string" ? "rename" as const : "edit" as const,
+          path: typeof detail?.move_path === "string" ? detail.move_path : String(change.path ?? ""),
+          oldPath: typeof detail?.move_path === "string" ? String(change.path ?? "") : undefined,
           patch: typeof change.diff === "string" ? change.diff : undefined,
         };
       });
@@ -128,4 +131,30 @@ export function mapTokenUsage(tokenUsage: {
     contextWindow: tokenUsage.modelContextWindow ?? undefined,
     updatedAt: new Date().toISOString(),
   };
+}
+
+/** app-server uses camelCase rather than rollout snake_case; sparse updates do not erase previous values. */
+export function mapAppServerRateLimits(value: unknown): RateLimits | null {
+  if (!value || typeof value !== "object") return null;
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.limitId === "string" && raw.limitId !== "codex") return null;
+  const result: RateLimits = {};
+  const window = (v: unknown) => {
+    if (!v || typeof v !== "object") return undefined;
+    const w = v as Record<string, unknown>;
+    if (typeof w.usedPercent !== "number" || !Number.isFinite(w.usedPercent)) return undefined;
+    return { usedPercent: w.usedPercent, windowMinutes: typeof w.windowDurationMins === "number" ? w.windowDurationMins : undefined, resetsAt: typeof w.resetsAt === "number" ? w.resetsAt : undefined };
+  };
+  const primary = window(raw.primary);
+  const secondary = window(raw.secondary);
+  if (primary) result.primary = primary;
+  if (secondary) result.secondary = secondary;
+  if (typeof raw.limitId === "string") result.limitId = raw.limitId;
+  if (typeof raw.planType === "string") result.planType = raw.planType;
+  if (raw.credits && typeof raw.credits === "object") {
+    const c = raw.credits as Record<string, unknown>;
+    if (typeof c.hasCredits === "boolean") result.credits = { hasCredits: c.hasCredits, unlimited: c.unlimited === true, balance: typeof c.balance === "string" ? c.balance : undefined };
+  }
+  if (typeof raw.rateLimitReachedType === "string") result.rateLimitReachedType = raw.rateLimitReachedType;
+  return Object.keys(result).length ? result : null;
 }

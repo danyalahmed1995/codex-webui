@@ -9,13 +9,13 @@
  * 支持 cwd 过滤、关键词搜索；上限 10000 文件。
  */
 
-import { readdirSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import path from "node:path";
 import type { ThreadItem, SessionMeta } from "@/types/api";
 import {
   sessionsRoot,
   archivedSessionsRoot,
-  isRolloutFile,
+  walkRolloutFiles,
   isCompressed,
   parseSessionIdFromFilename,
   parseTimestampFromFilename,
@@ -34,71 +34,56 @@ export interface ListOptions {
   limit?: number;
 }
 
-/** 列出所有会话（按更新时间降序） */
-export async function listSessions(opts: ListOptions = {}): Promise<ThreadItem[]> {
-  const roots = [sessionsRoot(), archivedSessionsRoot()];
+type CachedItem = { signature: string; title: string | undefined; item: ThreadItem | null };
+const metadataCache = new Map<string, CachedItem>();
+let scanInFlight: Promise<ThreadItem[]> | null = null;
+
+async function scanSessions(): Promise<ThreadItem[]> {
   const files: string[] = [];
-
-  for (const root of roots) {
-    try {
-      walkDir(root, files);
-    } catch {
-      // 目录不存在或无权限，跳过
-    }
-    if (files.length > 10000) break;
+  for (const root of [sessionsRoot(), archivedSessionsRoot()]) {
+    files.push(...walkRolloutFiles(root, 10000 - files.length));
+    if (files.length >= 10000) break;
   }
-
-  // 预加载 session_index.jsonl（session_id → thread_name）
   const indexMap = await loadSessionIndex();
-
-  const items: ThreadItem[] = [];
+  const byId = new Map<string, ThreadItem>();
+  const present = new Set(files);
+  for (const file of metadataCache.keys()) if (!present.has(file)) metadataCache.delete(file);
   for (const file of files) {
-    const item = await buildThreadItem(file, indexMap);
-    if (item) items.push(item);
+    try {
+      const st = statSync(file);
+      const signature = `${st.size}:${st.mtimeMs}:${st.ino}`;
+      const id = parseSessionIdFromFilename(path.basename(file));
+      if (!id) continue;
+      const title = indexMap.get(id);
+      const cached = metadataCache.get(file);
+      const item = cached?.signature === signature && cached.title === title
+        ? cached.item : await buildThreadItem(file, indexMap);
+      metadataCache.set(file, { signature, title, item });
+      if (!item) continue;
+      const previous = byId.get(item.id);
+      // Prefer an uncompressed copy when archives are being migrated.
+      if (!previous || (previous.compressed && !item.compressed) ||
+          (previous.compressed === item.compressed && item.updatedAt > previous.updatedAt)) byId.set(item.id, item);
+    } catch { /* One missing or damaged rollout cannot hide all other sessions. */ }
   }
+  return Array.from(byId.values()).sort((a,b) => b.updatedAt.localeCompare(a.updatedAt));
+}
 
-  // 排序：updatedAt 降序
-  items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-
-  // 过滤
-  let filtered = items;
+export async function listSessions(opts: ListOptions = {}): Promise<ThreadItem[]> {
+  // Share simultaneous list/search/bootstrap requests; cache per-file metadata between scans.
+  if (!scanInFlight) scanInFlight = scanSessions().finally(() => { scanInFlight = null; });
+  let filtered = await scanInFlight;
   if (opts.cwd) {
-    const cwdNorm = path.resolve(opts.cwd).toLowerCase();
-    filtered = filtered.filter((it) => it.cwd.toLowerCase() === cwdNorm);
+    const normalize = (value: string) => process.platform === "win32" ? path.resolve(value).toLowerCase() : path.resolve(value);
+    const target = normalize(opts.cwd);
+    filtered = filtered.filter(item => item.cwd && normalize(item.cwd) === target);
   }
   if (opts.q) {
     const q = opts.q.toLowerCase();
-    filtered = filtered.filter(
-      (it) => it.preview.toLowerCase().includes(q) || it.cwd.toLowerCase().includes(q),
-    );
+    filtered = filtered.filter(it => it.preview.toLowerCase().includes(q) || it.cwd.toLowerCase().includes(q));
   }
-
-  const limit = opts.limit ?? 200;
+  const limit = Number.isFinite(opts.limit) ? Math.max(1, Math.min(10000, Math.floor(opts.limit!))) : 200;
   return filtered.slice(0, limit);
-}
-
-/** 递归收集 rollout 文件 */
-function walkDir(dir: string, out: string[]): void {
-  let entries: string[];
-  try {
-    entries = readdirSync(dir);
-  } catch {
-    return;
-  }
-  for (const entry of entries) {
-    const full = path.join(dir, entry);
-    let st;
-    try {
-      st = statSync(full);
-    } catch {
-      continue;
-    }
-    if (st.isDirectory()) {
-      walkDir(full, out);
-    } else if (isRolloutFile(entry)) {
-      out.push(full);
-    }
-  }
 }
 
 /** 从单个 rollout 文件构建 ThreadItem */
@@ -115,16 +100,17 @@ async function buildThreadItem(
   if (!firstLine || firstLine.type !== "session_meta") return null;
 
   const meta = firstLine.payload as SessionMeta;
+  if (!meta || typeof meta !== "object" || typeof meta.cwd !== "string") return null;
 
   // 过滤子代理会话（guardian / thread_spawn 等），这些不是用户发起的正常对话
   if (isSubagentSource(meta.source)) return null;
 
   // 标题优先级：session_index.jsonl 的 thread_name > 首条用户消息 preview
   const threadName = indexMap?.get(sessionId);
-  const preview = threadName ?? (await extractPreview(filePath)) ?? "(empty session)";
+  const preview = typeof threadName === "string" && threadName.trim() ? truncate(threadName) : (await extractPreview(filePath)) ?? "(empty session)";
 
   const filenameTs = parseTimestampFromFilename(name);
-  const createdAt = meta.timestamp || filenameTs || fileMtime(filePath);
+  const createdAt = typeof meta.timestamp === "string" && meta.timestamp ? meta.timestamp : filenameTs || fileMtime(filePath);
   const updatedAt = fileMtime(filePath);
 
   return {
@@ -211,49 +197,26 @@ function extractTitleFromInjection(text: string): string | null {
 
 /** 提取首条真实用户消息作为预览文本（跳过 AGENTS.md / recommended_plugins 等系统注入） */
 async function extractPreview(filePath: string): Promise<string | null> {
-  // 收集前 N 行中的所有用户消息，再从中筛选第一条非系统注入的
-  const lines = await readLinesUntil(filePath, () => false, 150);
-
-  const userTexts: string[] = [];
-  for (const line of lines) {
+  let preview: string | null = null;
+  let fallback: string | null = null;
+  await readLinesUntil(filePath, (line) => {
+    if (!line.payload || typeof line.payload !== "object") return false;
+    let text: string | undefined;
     if (line.type === "event_msg") {
       const p = line.payload as { type?: string; message?: string; text?: string };
-      if (p.type === "user_message") {
-        const text = p.message || p.text || "";
-        if (text) userTexts.push(text);
+      if (p.type === "user_message") text = p.message || p.text;
+    } else if (line.type === "response_item") {
+      const p = line.payload as { type?: string; role?: string; content?: Array<{ type?: string; text?: string }> };
+      if (p.type === "message" && p.role === "user" && Array.isArray(p.content)) {
+        text = p.content.filter(c => c && (c.type === "input_text" || c.type === "text")).map(c => c.text || "").join("\n");
       }
     }
-    if (line.type === "response_item") {
-      const p = line.payload as {
-        type?: string;
-        role?: string;
-        content?: Array<{ type?: string; text?: string }>;
-      };
-      if (p.type === "message" && p.role === "user") {
-        const text = p.content
-          ?.filter((c) => c.type === "input_text" || c.type === "text")
-          .map((c) => c.text || "")
-          .join("\n");
-        if (text) userTexts.push(text);
-      }
-    }
-  }
-
-  // 优先返回第一条非系统注入的用户消息
-  for (const text of userTexts) {
-    if (!isSystemInjection(text)) {
-      return truncate(text);
-    }
-  }
-
-  // 全部都是系统注入：尝试从注入文本中提取可读标题
-  for (const text of userTexts) {
-    const title = extractTitleFromInjection(text);
-    if (title) return title;
-  }
-
-  // 无法提取任何有用信息
-  return null;
+    if (typeof text !== "string" || !text.trim()) return false;
+    if (isSystemInjection(text)) { fallback ??= extractTitleFromInjection(text); return false; }
+    preview = truncate(text);
+    return true;
+  }, 150);
+  return preview ?? fallback;
 }
 
 function truncate(s: string, max = 120): string {

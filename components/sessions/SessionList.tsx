@@ -26,7 +26,7 @@ import {
   normalizeCwd,
 } from "@/lib/utils/format";
 import { useLanguage } from "@/components/i18n/LanguageProvider";
-import { abortActiveStream } from "@/hooks/stream-controller";
+import { confirmSessionNavigation } from "@/hooks/stream-controller";
 import { resolveProjectSelection } from "@/lib/session/project-selection";
 
 export function SessionList() {
@@ -34,7 +34,13 @@ export function SessionList() {
   const { updatePrefs } = useConfig();
   const [q, setQ] = useState("");
   const [section, setSection] = useState<"projects" | "standalone">("projects");
-  const { sessions, isLoading, mutate } = useSessionList(undefined, q || undefined);
+  const [query, setQuery] = useState("");
+  const [limit, setLimit] = useState(100);
+  useEffect(() => {
+    const timer = window.setTimeout(() => { setQuery(q.trim()); setLimit(100); }, 250);
+    return () => window.clearTimeout(timer);
+  }, [q]);
+  const { sessions, hasMore, error, isLoading, isValidating, mutate } = useSessionList(undefined, query || undefined, limit);
   const { replay, isReplaying } = useReplayStream();
   const { state, dispatch } = useActiveSession();
   const activeSessionId = state.resumeSessionId || state.threadId;
@@ -44,7 +50,7 @@ export function SessionList() {
   // 在指定项目下新建对话：设置 cwd + 重置会话状态
   const newSessionForCwd = useCallback(
     (cwd: string) => {
-      abortActiveStream();
+      if (!confirmSessionNavigation()) return;
       // 明确写入 default，不能依赖 RESET 后的 React 重渲染时序。
       updatePrefs({ cwd }, null);
       dispatch({ type: "RESET" });
@@ -59,25 +65,27 @@ export function SessionList() {
     (cwd: string, items: ThreadItem[]) => {
       const selection = resolveProjectSelection(
         activeSessionId,
-        items.map((item) => item.id),
+        items.map((item) => item.id).concat(state.sessionMeta?.cwd === cwd ? [activeSessionId ?? ""] : []),
       );
       if (selection.resetSession) {
-        abortActiveStream();
+        if (!confirmSessionNavigation()) return;
         dispatch({ type: "RESET" });
         dispatch({ type: "SET_RESUME", sessionId: null });
       }
       updatePrefs({ cwd }, selection.targetSessionId);
     },
-    [activeSessionId, dispatch, updatePrefs],
+    [activeSessionId, dispatch, updatePrefs, state.sessionMeta?.cwd],
   );
 
   // 点击历史会话时立即同步 cwd；回放事件稍后到达，不能让旧项目配置短暂保留。
   const pickSession = useCallback(
     (session: ThreadItem) => {
+      if (session.id === activeSessionId && state.status === "running" && !state.isReplay) return;
+      if (!confirmSessionNavigation()) return;
       updatePrefs({ cwd: session.cwd }, session.id);
       replay(session.id);
     },
-    [replay, updatePrefs],
+    [replay, updatePrefs, activeSessionId, state.status, state.isReplay],
   );
 
   // 按 cwd 分组（保持组内按 updatedAt 降序，组间按组内最新会话时间降序）
@@ -94,7 +102,8 @@ export function SessionList() {
         standalone.push(s);
         continue;
       }
-      const key = normalizeCwd(rawCwd).toLowerCase();
+      const normalized = normalizeCwd(rawCwd);
+      const key = /^[a-z]:[\\/]/i.test(normalized) ? normalized.toLowerCase() : normalized;
       if (!map.has(key)) map.set(key, { displayCwd: normalizeCwd(rawCwd), items: [] });
       map.get(key)!.items.push(s);
     }
@@ -174,6 +183,7 @@ export function SessionList() {
 
       {/* 列表 */}
       <div className="flex-1 min-h-0 overflow-y-auto">
+        {error && <div role="alert" className="mx-3 my-2 rounded-lg border border-[hsl(var(--danger)/0.25)] p-3 text-xs"><p>Could not refresh conversations.</p><button className="mt-2 underline" onClick={() => void mutate()}>Retry</button></div>}
         {isLoading && sessions.length === 0 ? (
           <div className="px-3 py-4 text-center font-mono text-xs text-[hsl(var(--muted-foreground))]">
             loading…
@@ -223,6 +233,7 @@ export function SessionList() {
             ))}
           </ul>
         )}
+        {hasMore && <button className="mx-3 my-3 w-[calc(100%-1.5rem)] rounded-lg border border-[hsl(var(--border))] py-2 text-xs focus-ring" disabled={isValidating} onClick={() => setLimit(v => v + 100)}>{isValidating ? "Loading…" : "Load more conversations"}</button>}
       </div>
     </div>
   );
@@ -254,7 +265,8 @@ function SessionGroup({
   const [collapsed, setCollapsed] = useState(() => !items.some(item => item.id === activeId));
   const name = projectName(cwd);
   const hasRunningSession = items.some((item) => item.id === runningSessionId);
-  useEffect(() => { if (activeId && items.some(item => item.id === activeId)) setCollapsed(false); }, [activeId, items]);
+  const containsActive = items.some(item => item.id === activeId);
+  useEffect(() => { if (activeId && containsActive) setCollapsed(false); }, [activeId, containsActive]);
 
   // 右键上下文菜单状态
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);

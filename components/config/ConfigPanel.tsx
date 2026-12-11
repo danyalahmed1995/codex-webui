@@ -8,6 +8,7 @@
  */
 
 import { useEffect, useRef, useState } from "react";
+import { useActiveSession } from "@/stores/active-session";
 import { useConfig } from "@/hooks/useConfig";
 import { DirectoryPicker } from "@/components/fs/DirectoryPicker";
 import { Select } from "@/components/ui/Select";
@@ -17,6 +18,8 @@ import { useLanguage } from "@/components/i18n/LanguageProvider";
 
 export function ConfigPanel() {
   const { config, prefs, updatePrefs } = useConfig();
+  const { state } = useActiveSession();
+  const locked = state.isReplayLoading || state.status === "running";
   const [pickerOpen, setPickerOpen] = useState(false);
   const { t } = useLanguage();
   const [advanced, setAdvanced] = useState(false);
@@ -30,6 +33,8 @@ export function ConfigPanel() {
     return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", key); };
   }, [advanced]);
 
+  useEffect(() => { if (locked) { setPickerOpen(false); setAdvanced(false); } }, [locked]);
+
   if (!config || !prefs) {
     return (
       <div className="px-4 py-2 font-mono text-[10px] text-[hsl(var(--muted-foreground))]">
@@ -39,8 +44,8 @@ export function ConfigPanel() {
   }
 
   return (
-    <div
-      className="codex-config flex flex-wrap items-center gap-1.5 text-xs"
+    <fieldset disabled={locked}
+      className="codex-config min-w-0 flex flex-wrap items-center gap-1.5 text-xs"
       data-config-panel="true"
       aria-label={t("config.label")}
     >
@@ -152,12 +157,13 @@ export function ConfigPanel() {
         <DirectoryPicker
           current={prefs.cwd}
           onSelect={(p) => {
+            if (state.resumeSessionId && p !== prefs.cwd && !window.confirm("Change the working directory for this existing conversation? Codex will continue with its old context in the new directory.")) return;
             updatePrefs({ cwd: p });
             setPickerOpen(false);
           }}
           onClose={() => setPickerOpen(false)}
         />
       )}
-    </div>
+    </fieldset>
   );
 }

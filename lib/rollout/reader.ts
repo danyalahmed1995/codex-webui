@@ -20,7 +20,7 @@ import { isCompressed } from "./paths";
  * 逐行读取 rollout 文件，yield 解析后的 RolloutLine。
  * 解析失败的行跳过（不中断）。
  */
-export async function* readRolloutLines(filePath: string): AsyncIterable<RolloutLine> {
+export async function* readRolloutLines(filePath: string, signal?: AbortSignal): AsyncIterable<RolloutLine> {
   const compressed = isCompressed(filePath);
   let stream: NodeJS.ReadableStream;
 
@@ -32,8 +32,12 @@ export async function* readRolloutLines(filePath: string): AsyncIterable<Rollout
 
   const rl = createInterface({ input: stream, crlfDelay: Infinity });
 
+  const abort = () => { rl.close(); destroyStream(stream); };
+  signal?.addEventListener("abort", abort, { once: true });
   try {
+    if (signal?.aborted) return;
     for await (const line of rl) {
+      if (signal?.aborted) return;
       const trimmed = line.trim();
       if (!trimmed) continue;
       try {
@@ -46,6 +50,7 @@ export async function* readRolloutLines(filePath: string): AsyncIterable<Rollout
       }
     }
   } finally {
+    signal?.removeEventListener("abort", abort);
     rl.close();
     destroyStream(stream);
   }
@@ -81,6 +86,9 @@ export async function readFirstLine(filePath: string): Promise<RolloutLine | nul
     }
   } catch {
     /* ignore */
+  } finally {
+    rl.close();
+    destroyStream(stream);
   }
   return null;
 }

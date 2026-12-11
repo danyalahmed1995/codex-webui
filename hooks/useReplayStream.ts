@@ -1,77 +1,52 @@
 "use client";
 
-/**
- * useReplayStream — GET /api/sessions/:id/events，回放历史会话事件流。
- *
- * 加载历史会话后，用户可输入新 prompt 走 /api/exec（resumeSessionId=<id>）续接。
- */
-
-import { useCallback, useState } from "react";
+import { useCallback } from "react";
 import { useActiveSession } from "@/stores/active-session";
 import { consumeSseStream } from "./sse-client";
-import {
-  abortActiveStream,
-  claimActiveStream,
-  isActiveStream,
-  releaseActiveStream,
-} from "./stream-controller";
+import { abortActiveStream, claimActiveStream, canDispatchStream, isActiveStream, isLiveStreamActive, releaseActiveStream } from "./stream-controller";
+import type { SseEvent } from "@/types/api";
 
 export function useReplayStream() {
-  const { dispatch, dispatchEvent } = useActiveSession();
-  const [isReplaying, setIsReplaying] = useState(false);
-
-  const replay = useCallback(
-    async (sessionId: string) => {
-      const controller = new AbortController();
-      claimActiveStream(controller);
-      let replayFinished = false;
-
-      // 进入回放模式（RESET + START_REPLAY）
-      dispatch({ type: "RESET" });
-      dispatch({ type: "SET_RESUME", sessionId });
-      dispatch({ type: "START_REPLAY" });
-
-      setIsReplaying(true);
-
-      try {
-        const response = await fetch(`/api/sessions/${sessionId}/events`, {
-          signal: controller.signal,
-        });
-
-        if (!response.ok) {
-          const err = await response.json().catch(() => ({ error: "replay failed" }));
-          dispatchEvent({
-            type: "error",
-            message: err.error || `HTTP ${response.status}`,
-          });
-          return;
-        }
-
-        await consumeSseStream(response, dispatchEvent, controller.signal);
-        replayFinished = true;
-      } catch (err) {
-        if (!controller.signal.aborted) {
-          dispatchEvent({
-            type: "error",
-            message: err instanceof Error ? err.message : String(err),
-          });
-        }
-      } finally {
-        setIsReplaying(false);
-        // 旧流被新流替换时，不能把新流状态误置为 aborted。
-        if (isActiveStream(controller)) {
-          if (replayFinished) dispatch({ type: "FINISH_REPLAY" });
-          dispatch({ type: "ABORT" });
-          releaseActiveStream(controller);
-        }
+  const { state, dispatch } = useActiveSession();
+  const replay = useCallback(async (sessionId: string) => {
+    if (isLiveStreamActive()) return;
+    const controller = new AbortController();
+    claimActiveStream(controller, "replay");
+    let finished = false;
+    let failed = false;
+    let batch: SseEvent[] = [];
+    const flush = () => {
+      if (canDispatchStream(controller) && batch.length) dispatch({ type: "EVENT_BATCH", events: batch });
+      batch = [];
+    };
+    dispatch({ type: "RESET" });
+    dispatch({ type: "SET_RESUME", sessionId });
+    dispatch({ type: "START_REPLAY" });
+    try {
+      const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/events`, { signal: controller.signal });
+      if (!canDispatchStream(controller)) return;
+      if (!response.ok) {
+        const err = await response.json().catch(() => ({ error: "replay failed" }));
+        throw new Error(err.error || `HTTP ${response.status}`);
       }
-    },
-    [dispatch, dispatchEvent],
-  );
-
-  const abort = useCallback(() => {
-    abortActiveStream();
-  }, []);
-
-  return { replay, abort, isReplaying };
+      await consumeSseStream(response, event => {
+        if (!canDispatchStream(controller)) return;
+        if (event.type === "error" && event.severity !== "warning") failed = true;
+        batch.push(event);
+        if (batch.length >= 64 || event.type === "session.meta") flush();
+      }, controller.signal);
+      flush();
+      finished = !failed && canDispatchStream(controller);
+    } catch (err) {
+      flush();
+      if (canDispatchStream(controller)) dispatch({ type: "EVENT", event: { type: "error", message: err instanceof Error ? err.message : String(err) } });
+    } finally {
+      if (isActiveStream(controller)) {
+        dispatch({ type: finished ? "FINISH_REPLAY" : "ABORT" });
+        if (controller.signal.aborted) dispatch({ type: "EVENT", event: { type: "error", severity: "warning", message: "History loading stopped. Select the conversation again to load all saved messages." } });
+        releaseActiveStream(controller);
+      }
+    }
+  }, [dispatch]);
+  return { replay, abort: abortActiveStream, isReplaying: state.isReplayLoading };
 }

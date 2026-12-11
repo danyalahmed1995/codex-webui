@@ -8,6 +8,7 @@ import { validateExecRequest } from "@/lib/codex/args";
 import { AppServerConnection } from "@/lib/codex/app-server";
 import {
   mapAppServerItem,
+  mapAppServerRateLimits,
   mapTokenUsage,
   mapUserInputRequest,
   type AppServerUserInputParams,
@@ -40,17 +41,19 @@ export async function POST(request: NextRequest): Promise<Response> {
   if (validationError) return Response.json({ error: validationError }, { status: 400 });
   const req = body as ExecRequest;
 
-  return createSseResponse(async (emit) => {
-    let connection: AppServerConnection;
+  return createSseResponse(async (emit, signal) => {
+    let connection: AppServerConnection | undefined;
     try {
-      connection = new AppServerConnection(req.cwd, request.signal);
+      connection = new AppServerConnection(req.cwd, signal);
       await connection.initialize();
     } catch (error) {
-      emit({ type: "error", message: formatError(error, "app-server startup failed") });
+      connection?.kill();
+      await emit({ type: "error", message: formatError(error, "app-server startup failed") });
       return;
     }
 
     let latestUsage = EMPTY_USAGE;
+    let terminal = false;
     try {
       const common = {
         cwd: req.cwd,
@@ -74,9 +77,9 @@ export async function POST(request: NextRequest): Promise<Response> {
       const threadId = readThreadId(result) ?? req.resumeSessionId;
       if (!threadId) throw new Error("app-server returned no thread id");
 
-      emit({ type: "thread.started", thread_id: threadId });
+      await emit({ type: "thread.started", thread_id: threadId });
       const activeModel = readString(result, "model") ?? req.model ?? "";
-      void connection.request("turn/start", {
+      const turnResult = await connection.request("turn/start", {
         threadId,
         input: [{ type: "text", text: req.prompt, text_elements: [] }],
         cwd: req.cwd,
@@ -94,40 +97,55 @@ export async function POST(request: NextRequest): Promise<Response> {
               },
             }
           : undefined,
-      }).catch((error) => {
-        emit({ type: "error", message: formatError(error, "turn start failed") });
-        connection.kill();
       });
 
+      const activeTurn = (turnResult as { turn?: { id?: string } })?.turn?.id;
       for await (const message of connection.events()) {
-        if (request.signal.aborted) break;
+        if (signal.aborted) break;
         const method = message.method;
         const params = (message.params ?? {}) as Record<string, unknown>;
+        // Subagent and unrelated thread notifications cannot complete the parent turn.
+        if (message.id === undefined && typeof params.threadId === "string" && params.threadId !== threadId) continue;
+        const eventTurnId = typeof params.turnId === "string" ? params.turnId : (params.turn as { id?: string } | undefined)?.id;
+        if (message.id === undefined && activeTurn && eventTurnId && eventTurnId !== activeTurn) continue;
 
         if (method === "turn/started") {
-          emit({ type: "turn.started", startedAt: readTurnTime(params, "startedAt") });
+          await emit({ type: "turn.started", startedAt: readTurnTime(params, "startedAt") ?? Math.floor(Date.now() / 1000) });
+        } else if (method === "item/started") {
+          const item = params.item as Record<string, unknown> | undefined;
+          if (item?.type === "commandExecution") {
+            for (const mapped of mapAppServerItem(item)) await emit({ type: "item.updated", item: mapped, timestamp: new Date().toISOString() });
+          }
+        } else if (method === "item/agentMessage/delta" && typeof params.itemId === "string" && typeof params.delta === "string") {
+          await emit({ type: "agent.delta", itemId: params.itemId, delta: params.delta });
         } else if (method === "item/completed") {
           const item = params.item as Record<string, unknown> | undefined;
           if (item) {
             for (const mapped of mapAppServerItem(item)) {
-              emit({ type: "item.completed", item: mapped, timestamp: new Date().toISOString() });
+              await emit({ type: "item.completed", item: mapped, timestamp: new Date().toISOString() });
             }
           }
+        } else if (method === "account/rateLimits/updated") {
+          const rateLimits = mapAppServerRateLimits(params.rateLimits);
+          if (rateLimits) await emit({ type: "rate_limits.updated", rateLimits });
         } else if (method === "thread/tokenUsage/updated") {
           const snapshot = mapTokenUsage((params.tokenUsage ?? {}) as Parameters<typeof mapTokenUsage>[0]);
           latestUsage = snapshot.lastUsage ?? latestUsage;
-          emit({ type: "usage.updated", snapshot });
+          await emit({ type: "usage.updated", snapshot });
         } else if (method === "item/tool/requestUserInput" && message.id !== undefined) {
           const interactionId = randomUUID();
           registerInteraction(interactionId, { connection, requestId: message.id });
-          emit(mapUserInputRequest(interactionId, params as unknown as AppServerUserInputParams));
+          await emit(mapUserInputRequest(interactionId, params as unknown as AppServerUserInputParams));
         } else if (method === "turn/completed") {
           const turn = (params.turn ?? {}) as Record<string, unknown>;
-          if (turn.status === "failed") {
+          terminal = true;
+          if (turn.status === "interrupted" || turn.status === "aborted" || turn.status === "cancelled") {
+            await emit({ type: "turn.aborted" });
+          } else if (turn.status !== "completed") {
             const error = turn.error as { message?: string } | null;
-            emit({ type: "turn.failed", error: error?.message ?? "turn failed" });
+            await emit({ type: "turn.failed", error: error?.message ?? "turn failed" });
           } else {
-            emit({
+            await emit({
               type: "turn.completed",
               usage: latestUsage,
               startedAt: numberOrUndefined(turn.startedAt),
@@ -138,11 +156,16 @@ export async function POST(request: NextRequest): Promise<Response> {
           break;
         } else if (method === "error") {
           const error = params.error as { message?: string } | undefined;
-          emit({ type: "error", message: error?.message ?? String(params.message ?? "Codex error") });
+          await emit({ type: "error", message: error?.message ?? String(params.message ?? "Codex error"), severity: params.willRetry === true ? "warning" : "error" });
+        } else if (message.id !== undefined && method) {
+          // Never silently hang or implicitly approve an unsupported server request.
+          connection.rejectRequest(message.id, method);
+          await emit({ type: "error", message: `Unsupported Codex request: ${method}`, severity: "warning" });
         }
       }
+      if (!terminal && !signal.aborted) throw connection.failure() ?? new Error("Codex stream ended before the turn completed");
     } catch (error) {
-      emit({
+      await emit({
         type: "error",
         message: formatError(error, "app-server stream failed"),
         stderr: connection.stderr().trim().slice(-2000) || undefined,

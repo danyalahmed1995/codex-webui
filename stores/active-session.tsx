@@ -27,6 +27,7 @@ import {
 import type {
   SseEvent,
   Usage,
+  UsageSnapshot,
   SessionMeta,
   ResponseItem,
   RateLimits,
@@ -46,7 +47,7 @@ import {
 export interface TurnEntry {
   kind: "turn";
   id: string;
-  status: "running" | "completed" | "failed";
+  status: "running" | "completed" | "failed" | "aborted";
   usage?: Usage;
   /** turn 开始时间（Unix 秒） */
   startedAt?: number;
@@ -94,12 +95,15 @@ export interface ActiveSessionState {
   error: string | null;
   /** 是否正在回放历史会话 */
   isReplay: boolean;
+  isReplayLoading: boolean;
   /** resume 续接的会话 ID */
   resumeSessionId: string | null;
 }
 
 export type Action =
   | { type: "EVENT"; event: SseEvent }
+  | { type: "EVENT_BATCH"; events: SseEvent[] }
+  | { type: "REFRESH_SESSION_USAGE"; sessionId: string; snapshot: UsageSnapshot }
   | { type: "ABORT" }
   | { type: "RESET" }
   | { type: "START_REPLAY" }
