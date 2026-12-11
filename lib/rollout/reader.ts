@@ -10,7 +10,8 @@
 
 import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
-import { Readable } from "node:stream";
+import { Transform, pipeline } from "node:stream";
+import * as zlib from "node:zlib";
 import { Decompress } from "fzstd";
 import type { RolloutLine } from "./types";
 import { isCompressed } from "./paths";
@@ -31,17 +32,22 @@ export async function* readRolloutLines(filePath: string): AsyncIterable<Rollout
 
   const rl = createInterface({ input: stream, crlfDelay: Infinity });
 
-  for await (const line of rl) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    try {
-      const obj = JSON.parse(trimmed);
-      if (typeof obj === "object" && obj !== null && typeof obj.type === "string") {
-        yield obj as RolloutLine;
+  try {
+    for await (const line of rl) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const obj = JSON.parse(trimmed);
+        if (typeof obj === "object" && obj !== null && typeof obj.type === "string") {
+          yield obj as RolloutLine;
+        }
+      } catch {
+        // 损坏行跳过
       }
-    } catch {
-      // 损坏行跳过
     }
+  } finally {
+    rl.close();
+    destroyStream(stream);
   }
 }
 
@@ -137,32 +143,27 @@ export async function readLinesUntil(
  * fzstd 的 Decompress 通过 ondata 回调输出解压数据，final=true 表示结束。
  */
 function createZstdDecompressStream(filePath: string): NodeJS.ReadableStream {
-  const decoder = new Decompress();
-
-  const out = new Readable({
-    read() {
-      /* 数据通过 push 注入 */
-    },
-  });
-
-  decoder.ondata = (data: Uint8Array, final?: boolean) => {
-    out.push(Buffer.from(data));
-    if (final) {
-      out.push(null);
-    }
-  };
-
-  const rawStream = createReadStream(filePath);
-  rawStream.on("data", (chunk) => {
-    decoder.push(new Uint8Array(chunk as Buffer));
-  });
-  rawStream.on("end", () => {
-    // 通知 decoder 输入结束
-    decoder.push(new Uint8Array(0), true);
-  });
-  rawStream.on("error", (err) => {
-    out.destroy(err);
-  });
-
+  // Native Node 22.15+/24 decompression is substantially faster and supports backpressure.
+  const native = (zlib as unknown as { createZstdDecompress?: () => Transform }).createZstdDecompress;
+  let out: Transform;
+  if (native) {
+    out = native();
+  } else {
+    const decoder = new Decompress();
+    out = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        try { decoder.push(new Uint8Array(chunk)); callback(); }
+        catch (error) { callback(error as Error); }
+      },
+      flush(callback) {
+        try { decoder.push(new Uint8Array(0), true); callback(); }
+        catch (error) { callback(error as Error); }
+      },
+    });
+    decoder.ondata = (data: Uint8Array) => { out.push(Buffer.from(data)); };
+  }
+  // Destroying the output must also close its source, even after just one line.
+  const raw = createReadStream(filePath);
+  pipeline(raw, out, () => { /* errors propagate through the output stream */ });
   return out;
 }
