@@ -10,17 +10,44 @@ This is an independent community project and is not affiliated with or endorsed 
 
 [中文文档](./README.zh-CN.md) · [Development Guide](./DEVELOPMENT.md)
 
-Upstream project: [openai/codex](https://github.com/openai/codex)
+Original WebUI: [LuSeptem/codex-webui](https://github.com/LuSeptem/codex-webui) · Codex engine: [openai/codex](https://github.com/openai/codex)
 
-Current release: **v0.1.1**
+Based on upstream **v0.1.1**.
 
 ---
 
+## About this fork
+
+A lightweight, Codex-inspired browser workspace built on the official Codex CLI. This fork focuses on a polished desktop-style interface, responsive rendering on older hardware, and efficient handling of large conversation histories without bundling Chromium or Electron.
+
+The original agent, local authentication, and session storage remain unchanged. The browser is your choice: Firefox, Safari, or another compatible browser.
+
+### Improvements over upstream
+
+- Faster compressed session indexing using native Node.js Zstandard decompression when available, with a JavaScript fallback and early stream cleanup.
+- Redesigned project sidebar, conversation view, and integrated prompt composer.
+- Toggleable right-hand session inspector with live Git branch and uncommitted file count, recorded diffs, context usage, account limits, and session details.
+- Persistent light, dark, and system themes, plus independent blur, animation, and visual-effect controls.
+- One-click performance mode for users who prefer a simpler rendering path.
+- Preserved virtualized scrolling, local session replay, and localhost-only API protections.
+
+Developed and tested in Firefox on an Intel MacBook Pro (2014) with legacy graphics. Performance varies by browser, hardware, and session size; this is not a claim of universal GPU compatibility.
+
 ## Preview
 
-![Codex Web UI safe showcase](./docs/showcase.png)
+### Conversation workspace
 
-This image is captured from `/showcase`, where the production `AppShell` and its real UI components run against an isolated synthetic data layer. The fixture includes three temporary projects and three non-project conversations; it does not read local sessions, invoke Codex CLI, access the real filesystem, or send requests to backend API routes.
+![Redesigned Codex browser workspace](./docs/showcase.png)
+
+### Session inspector
+
+![Toggleable inspector with Git branch, changes and usage](./docs/showcase-inspector.png)
+
+### Appearance and performance settings
+
+![Appearance settings with independent effects and performance mode](./docs/showcase-appearance.png)
+
+These screenshots are captured from `/showcase`, where the production `AppShell` and its real UI components run against an isolated synthetic data layer. The fixture includes three temporary projects and three non-project conversations; it does not read local sessions, invoke Codex CLI, access the real filesystem, or send requests to backend API routes.
 
 ## Why
 
@@ -44,8 +71,8 @@ It runs entirely locally. No server to deploy, no auth, no remote access — the
 | **Isolated showcase** | Run the production interface at `/showcase` with fictional projects and conversations for safe screenshots, demos, visual QA, and onboarding. |
 | **Diff viewer** | `file_change` items open a full-screen unified-diff dialog with add/remove/context line coloring, double line numbers, syntax highlighting, and one-click patch copy. |
 | **Config panel** | Model, reasoning effort, collaboration mode (`Default` / `Plan`), sandbox, approval policy, and working directory — persisted per session in `localStorage`. |
-| **Usage indicators** | Context usage remains specific to the selected conversation. Account rate limits in the top bar are global, persist across session switches and page reloads, and are updated only by live execution rather than historical replay snapshots. If no browser cache exists, the app restores the most recently recorded account snapshot across sessions. |
-| **Composer** | A low-profile input surface keeps the prompt, session indicator, and keyboard hints together with a precise 6px vertical frame. |
+| **Usage indicators** | Context usage remains specific to the selected conversation. Account rate limits in the session inspector are global, persist across session switches and page reloads, and are updated only by live execution rather than historical replay snapshots. If no browser cache exists, the app restores the most recently recorded account snapshot across sessions. |
+| **Composer** | A rounded prompt surface groups the composer, working directory, model, reasoning effort, execution mode, permissions, and keyboard hints. |
 | **Message bubbles** | User prompts use compact 8px vertical padding and a tight single-paragraph rhythm without changing multiline Markdown layout. |
 | **Interactive questions** | In Plan mode, structured `request_user_input` questions render as option/text cards; submitting an answer resumes the same turn through `/api/exec/respond`. |
 | **User attachments** | Image inputs appear as compact thumbnails above the message bubble with full-screen preview. The preview supports continuous mouse-wheel zoom; panning activates only when the zoomed image exceeds the viewport and stops at the image edges within a 16px visual buffer, while fit and zoom controls remain available. Other files use a compact filename/path card. Codex-injected file and browser metadata is hidden from the visible message. |
@@ -57,12 +84,13 @@ It runs entirely locally. No server to deploy, no auth, no remote access — the
 | **Response images** | Markdown images use bounded, theme-aware rendering. Local images under `~/.codex/visualizations/` are served through a guarded read-only endpoint; blocked or missing images show a compact fallback instead of a broken element. |
 | **Virtual scrolling** | `@tanstack/react-virtual` with dynamic measurement keeps long sessions (hundreds of events) smooth. |
 | **Abort** | Stop button (or closing the tab) aborts the fetch, kills the codex child process, and leaves the partial rollout on disk for resume. |
-| **Light / dark theme** | Follows the system by default, with a persistent manual light/dark/system toggle. |
+| **Appearance** | Persistent light/dark/system theme, independently configurable blur, animations and decorative effects, plus one-click performance mode. |
+| **Git inspector** | Toggleable panel reads the selected working directory's actual Git branch and counts staged, unstaged and untracked changes without modifying the repository. Refreshes while open and can display recorded session patches. |
 | **Interface language** | Follows the system by default, with Simplified Chinese and English overrides. The compact language menu applies immediately, persists in `localStorage`, and updates the document language. |
 
 ## Prerequisites
 
-- **Node.js 18.18+** (Next.js 15 requirement)
+- **Node.js 18.18+** (Next.js 15 requirement). Node.js 24 is recommended for native Zstandard decompression of archived sessions.
 - **Codex CLI** installed and authenticated:
 
   ```bash
@@ -77,7 +105,7 @@ It runs entirely locally. No server to deploy, no auth, no remote access — the
 ## Quick start
 
 ```bash
-git clone https://github.com/LuSeptem/codex-webui.git
+git clone https://github.com/danyalahmed1995/codex-webui.git
 cd codex-webui
 npm install
 npm run dev
@@ -162,7 +190,8 @@ Model, reasoning effort, collaboration mode, sandbox, approval policy, and the w
 - **Structured questions require Plan mode.** Codex exposes `request_user_input` in Plan mode; Default mode executes tasks directly. Permission approvals are routed to Codex's automatic reviewer rather than rendered as user cards.
 - **Windows `.cmd` shim.** If codex is installed via npm on Windows, the app prefers launching `codex.js` through `node` to avoid `.cmd` shim / `shell:true` security issues. If that fails, set `CODEX_BIN` to the real executable.
 - **Single user.** No authentication, no multi-tenant isolation. Bind is `127.0.0.1` only.
-- **Rollout read-only.** The UI never writes to `~/.codex/sessions/`; codex is the sole writer. Archived `.jsonl.zst` files (>7 days) are decompressed on the fly with `fzstd`.
+- **Rollout read-only.** The UI never writes to `~/.codex/sessions/`; codex is the sole writer. Archived `.jsonl.zst` files are decompressed on the fly using native Node.js Zstandard when available, otherwise `fzstd`.
+- **Inspector metadata.** Historical session diffs and sources depend on available structured events. Subagent completion counts are not inferred when completion events are missing. Live Git counts are working-tree changes, not a count of files changed by Codex alone.
 
 ## Troubleshooting
 
