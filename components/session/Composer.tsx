@@ -22,6 +22,7 @@ import { useActiveSession } from "@/stores/active-session";
 import { ArrowUp, Square, CornerDownLeft, History, Sparkles } from "lucide-react";
 import { SlashCommandMenu } from "./SlashCommandMenu";
 import { SkillMenu } from "./SkillMenu";
+import { ConfigPanel } from "@/components/config/ConfigPanel";
 import {
   filterSlashCommands,
   type SlashCommand,
@@ -289,7 +290,7 @@ export function Composer() {
   );
 
   return (
-    <div className="border-t border-[hsl(var(--overlay)/0.05)] bg-[hsl(var(--surface))] px-4 py-[6px]">
+    <div className="codex-composer-wrap px-4 pb-4 pt-2">
       <div className="mx-auto max-w-4xl">
         <div className="relative">
           {/* slash 命令补全菜单 */}
@@ -313,10 +314,10 @@ export function Composer() {
           )}
 
           <div
-            className={`flex items-end gap-2 rounded-xl border bg-[hsl(var(--surface-2))] px-3 py-2 shadow-sm transition-all ${
+            className={`codex-composer codex-effects flex flex-col gap-1 rounded-2xl border px-3 pt-3 pb-2 transition-colors ${
               disabled
-                ? "border-[hsl(var(--overlay)/0.05)] opacity-50"
-                : "border-[hsl(var(--overlay)/0.1)] focus-within:border-[hsl(var(--primary)/0.4)] focus-within:shadow-md"
+                ? "border-[hsl(var(--overlay)/0.1)]"
+                : "border-[hsl(var(--overlay)/0.12)] focus-within:border-[hsl(var(--overlay)/0.27)]"
             }`}
           >
             <textarea
@@ -333,14 +334,16 @@ export function Composer() {
                     ? t("composer.continue")
                     : t("composer.ask")
               }
-              className="flex-1 resize-none bg-transparent text-base text-foreground placeholder:text-[hsl(var(--muted-foreground))] outline-none disabled:cursor-not-allowed"
-              style={{ minHeight: "28px", maxHeight: "200px" }}
+              className="w-full resize-none bg-transparent text-base text-foreground placeholder:text-[hsl(var(--muted-foreground))] outline-none disabled:cursor-not-allowed"
+              style={{ minHeight: "50px", maxHeight: "200px" }}
             />
 
+            <div className="composer-toolbar flex min-w-0 items-end gap-2">
+              <div className="min-w-0 flex-1"><ConfigPanel /></div>
             {running ? (
               <button
                 onClick={abort}
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[hsl(var(--danger)/0.4)] bg-[hsl(var(--danger)/0.1)] text-[hsl(var(--danger))] hover:bg-[hsl(var(--danger)/0.2)] transition-colors focus-ring"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[hsl(var(--danger)/0.4)] bg-[hsl(var(--danger)/0.1)] text-[hsl(var(--danger))] hover:bg-[hsl(var(--danger)/0.2)] transition-colors focus-ring"
                 title={t("common.stop")}
               >
                 <Square className="h-3.5 w-3.5 fill-current" />
@@ -349,17 +352,18 @@ export function Composer() {
               <button
                 onClick={send}
                 disabled={!value.trim() || disabled}
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[hsl(var(--primary)/0.4)] bg-[hsl(var(--primary)/0.1)] text-[hsl(var(--primary))] hover:bg-[hsl(var(--primary)/0.2)] transition-colors disabled:opacity-30 disabled:cursor-not-allowed focus-ring"
+                className="codex-send inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-30 disabled:cursor-not-allowed focus-ring"
                 title="Send (Enter)"
               >
                 <ArrowUp className="h-4 w-4" />
               </button>
             )}
+            </div>
           </div>
         </div>
 
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-0.5">
-          <span className="inline-flex h-6 items-center gap-1.5 rounded-full bg-[hsl(var(--overlay)/0.05)] px-2 font-mono text-[10px] text-[hsl(var(--muted-foreground))]">
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-1">
+          <span className="inline-flex h-6 items-center gap-1.5 rounded-full px-1 text-[11px] text-[hsl(var(--muted-foreground))]">
             {resumeId ? (
               <>
                 <History className="h-3 w-3 text-[hsl(var(--primary))]" />

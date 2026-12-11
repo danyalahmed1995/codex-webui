@@ -8,48 +8,41 @@
  */
 
 import { SessionList } from "@/components/sessions/SessionList";
-import { ThemeToggle } from "@/components/theme/ThemeToggle";
+import { AppearanceSettings } from "@/components/theme/AppearanceSettings";
 import { useActiveSession } from "@/stores/active-session";
-import { Plus, Terminal } from "lucide-react";
-import { LanguageToggle } from "@/components/i18n/LanguageToggle";
+import { SquarePen, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { useState } from "react";
+import { abortActiveStream } from "@/hooks/stream-controller";
+import codexLogo from "@/logo/codex-color.svg";
 import { useLanguage } from "@/components/i18n/LanguageProvider";
 
 export function Sidebar() {
   const { dispatch } = useActiveSession();
   const { t } = useLanguage();
+  const [collapsed, setCollapsed] = useState(false);
 
   const newSession = () => {
+    abortActiveStream();
     dispatch({ type: "RESET" });
     dispatch({ type: "SET_RESUME", sessionId: null });
   };
 
   return (
-    <aside className="flex h-full w-80 shrink-0 flex-col border-r border-[hsl(var(--overlay)/0.05)] bg-[hsl(var(--surface))]">
-      {/* 顶部：Logo + 主题切换 + New Session */}
-      <div className="flex items-center justify-between px-4 py-3 border-b border-[hsl(var(--overlay)/0.05)]">
-        <div className="flex items-center gap-2">
-          <Terminal className="h-4 w-4 text-[hsl(var(--primary))]" />
-          <span className="font-mono text-sm font-semibold tracking-tight">
-            codex<span className="text-[hsl(var(--muted-foreground))]">-webui</span>
-          </span>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <ThemeToggle />
-          <LanguageToggle />
-          <button
-            onClick={newSession}
-            className="inline-flex items-center gap-1 rounded-md border border-[hsl(var(--overlay)/0.1)] bg-[hsl(var(--overlay)/0.05)] px-2 py-1 text-xs font-medium text-foreground/80 hover:bg-[hsl(var(--overlay)/0.1)] hover:text-foreground transition-colors focus-ring"
-            title={t("sidebar.newSession")}
-          >
-            <Plus className="h-3 w-3" />
-            {t("sidebar.new")}
-          </button>
-        </div>
+    <aside className={`codex-sidebar flex h-full shrink-0 flex-col ${collapsed ? "sidebar-collapsed" : ""}`}>
+      <div className="sidebar-brand">
+        {!collapsed && <div className="flex items-center gap-2.5 min-w-0"><img src={typeof codexLogo === "string" ? codexLogo : codexLogo.src} alt="" className="h-6 w-6"/><span className="font-semibold tracking-tight">Codex Web</span></div>}
+        <button type="button" className="codex-icon-button focus-ring" onClick={() => setCollapsed(value => !value)} aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} title={collapsed ? "Expand sidebar" : "Collapse sidebar"}>{collapsed ? <PanelLeftOpen size={18}/> : <PanelLeftClose size={18}/>}</button>
       </div>
-
-      {/* 中间：历史会话列表（可滚动） */}
-      <div className="flex-1 min-h-0 overflow-y-auto">
+      <div className="sidebar-new-wrap">
+        <button type="button" className="sidebar-new focus-ring" onClick={() => { if (collapsed) setCollapsed(false); newSession(); }} title={t("sidebar.newSession")}>
+          <SquarePen size={17} className="shrink-0"/>{!collapsed && <span>{t("sidebar.newSession")}</span>}
+        </button>
+      </div>
+      <div className={`flex-1 min-h-0 ${collapsed ? "hidden" : "overflow-hidden"}`}>
         <SessionList />
+      </div>
+      <div className={`sidebar-footer ${collapsed ? "sidebar-footer-collapsed" : ""}`}>
+        <AppearanceSettings />
       </div>
     </aside>
   );

@@ -68,7 +68,7 @@ export function Select({
         onClick={() => setOpen((v) => !v)}
         aria-label={ariaLabel}
         aria-expanded={open}
-        className={`flex w-full items-center justify-between gap-1.5 rounded-md border border-[hsl(var(--overlay)/0.1)] bg-[hsl(var(--surface-2))] px-2 py-1 text-left font-mono text-[11px] text-foreground/80 hover:bg-[hsl(var(--overlay)/0.05)] transition-colors focus-ring ${
+        className={`flex w-full items-center justify-between gap-1.5 rounded-md border border-[hsl(var(--overlay)/0.1)] bg-[hsl(var(--surface-2))] px-2 py-1 text-left text-xs text-foreground/80 hover:bg-[hsl(var(--overlay)/0.05)] transition-colors focus-ring ${
           className ?? ""
         }`}
       >
@@ -82,9 +82,9 @@ export function Select({
 
       {open && (
         <div
-          className={`absolute z-50 left-0 right-0 ${
+          className={`codex-popover codex-glass codex-effects absolute z-50 left-0 right-0 min-w-[150px] ${
             placement === "top" ? "bottom-full mb-1" : "top-full mt-1"
-          } max-h-60 overflow-y-auto rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--surface))] py-1 shadow-lg animate-fade-in`}
+          } max-h-60 overflow-y-auto rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--surface))] py-1 shadow-lg animate-fade-in`}
         >
           {options.map((opt) => {
             const active = opt.value === value;
@@ -97,7 +97,7 @@ export function Select({
                   setOpen(false);
                 }}
                 title={opt.description}
-                className={`flex w-full items-center gap-2 px-2.5 py-1.5 text-left font-mono text-[11px] transition-colors hover:bg-[hsl(var(--overlay)/0.06)] ${
+                className={`flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[hsl(var(--overlay)/0.06)] ${
                   active ? "text-[hsl(var(--primary))]" : "text-foreground/80"
                 }`}
               >

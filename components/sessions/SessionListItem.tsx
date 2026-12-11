@@ -26,19 +26,21 @@ export function SessionListItem({ session, active, loading, running = false, onC
     <li>
       <button
         onClick={onClick}
-        className={`group flex w-full items-start gap-2 py-2 pr-3 text-left transition-colors focus-ring ${indented ? "pl-8" : "pl-3"} ${
+        aria-current={active ? "true" : undefined}
+        title={session.preview}
+        className={`sidebar-thread group flex w-full items-center gap-2 px-2.5 py-2 text-left transition-colors focus-ring ${indented ? "thread-indented" : ""} ${
           active
-            ? "bg-[hsl(var(--primary)/0.08)] border-l-2 border-[hsl(var(--primary))]"
-            : "hover:bg-[hsl(var(--overlay)/0.03)] border-l-2 border-transparent"
+            ? "thread-selected"
+            : ""
         }`}
       >
         <div className="flex-1 min-w-0">
           {/* 标题：首条用户消息 */}
-          <div className="text-sm font-medium text-foreground/90 line-clamp-2 leading-snug">
+          <div className="text-sm font-normal text-foreground/90 truncate leading-snug">
             {session.preview}
           </div>
           {/* 时间标注：绝对时间 + 相对时间 */}
-          <div className="mt-1 flex items-center gap-1.5 font-mono text-[11px] text-[hsl(var(--muted-foreground))]">
+          <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[hsl(var(--muted-foreground))]">
             <span className="shrink-0" title={new Date(session.updatedAt).toString()}>
               {formatTime(session.updatedAt)}
             </span>

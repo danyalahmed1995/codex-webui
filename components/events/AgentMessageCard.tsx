@@ -17,6 +17,7 @@
 import { useState, useCallback } from "react";
 import type { AgentMessageItem } from "@/types/api";
 import { Copy, Check } from "lucide-react";
+import { formatAgentDisplay } from "@/lib/ui/agent-display";
 import { Markdown } from "./Markdown";
 import { formatItemTime } from "@/lib/utils/format";
 import { useToast } from "@/stores/toast";
@@ -63,7 +64,7 @@ export function AgentMessageCard({ item, timestamp, showHeader = true }: Props) 
             </span>
           </div>
         )}
-        <Markdown>{item.text}</Markdown>
+        <Markdown>{formatAgentDisplay(item.text)}</Markdown>
         <CopyButton copied={copied} onCopy={copy} />
       </div>
     );
@@ -71,7 +72,7 @@ export function AgentMessageCard({ item, timestamp, showHeader = true }: Props) 
 
   // 首个回复：显示头像 + 名字 + 时间戳
   return (
-    <div className="timeline-item group relative flex gap-3 py-2 px-2">
+    <div className="timeline-item group relative flex gap-3 py-2 px-2 codex-agent-message">
       {/* 头像：无边框无背景，仅 logo 本身 */}
       <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center">
         {/* codex 官方 logo（渐变色），size 24px */}
@@ -92,7 +93,7 @@ export function AgentMessageCard({ item, timestamp, showHeader = true }: Props) 
             </span>
           )}
         </div>
-        <Markdown>{item.text}</Markdown>
+        <Markdown>{formatAgentDisplay(item.text)}</Markdown>
       </div>
       <CopyButton copied={copied} onCopy={copy} />
     </div>

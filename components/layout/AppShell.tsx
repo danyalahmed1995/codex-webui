@@ -15,13 +15,14 @@
  * 设计：暗色基底，1px 分隔线，无阴影，信息密度高。
  */
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import { Sidebar } from "./Sidebar";
 import { TopBar } from "./TopBar";
+import { SessionInspector } from "./SessionInspector";
+import { useShowcaseMode } from "@/components/showcase/showcase-context";
 import { SessionView } from "@/components/session/SessionView";
 import { EmptyState } from "@/components/session/EmptyState";
 import { Composer } from "@/components/session/Composer";
-import { ConfigPanel } from "@/components/config/ConfigPanel";
 import { DiffViewerDialog } from "@/components/diff/DiffViewerDialog";
 import { Toaster } from "@/components/ui/Toaster";
 import type { FileChangeItem } from "@/types/api";
@@ -29,6 +30,16 @@ import { useActiveSession } from "@/stores/active-session";
 
 export function AppShell() {
   const { state } = useActiveSession();
+  const showcase = useShowcaseMode();
+  const inspectorKey = showcase ? "codex-webui-showcase-inspector" : "codex-webui-inspector";
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  useEffect(() => { try { setInspectorOpen(localStorage.getItem(inspectorKey) === "open"); } catch { /* storage unavailable */ } }, [inspectorKey]);
+  const updateInspector = useCallback((open: boolean) => {
+    setInspectorOpen(open);
+    try { localStorage.setItem(inspectorKey, open ? "open" : "closed"); } catch { /* storage unavailable */ }
+    if (!open) document.getElementById("session-inspector-toggle")?.focus();
+  }, [inspectorKey]);
+  const closeInspector = useCallback(() => updateInspector(false), [updateInspector]);
   const [diffTarget, setDiffTarget] = useState<FileChangeItem | null>(null);
 
   const openDiff = useCallback((item: FileChangeItem) => setDiffTarget(item), []);
@@ -37,23 +48,24 @@ export function AppShell() {
   const hasContent = state.timeline.length > 0 || state.status !== "idle";
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground">
+    <div className="codex-shell flex h-screen w-screen overflow-hidden bg-background text-foreground">
       {/* 左栏 */}
       <Sidebar />
 
       {/* 右栏 */}
-      <div className="flex flex-1 flex-col min-w-0">
-        <TopBar />
-        <main className="flex-1 min-h-0 overflow-hidden">
-          {hasContent ? <SessionView onOpenDiff={openDiff} /> : <EmptyState />}
-        </main>
-
-        {/* 输入框：空状态与会话状态均显示，便于新建对话后直接输入 */}
-        <Composer />
-
-        {/* 配置面板：始终在主区域底部（对话框下方），每会话独立 */}
-        <div className="shrink-0 border-t border-[hsl(var(--overlay)/0.05)] bg-[hsl(var(--surface))]">
-          <ConfigPanel />
+      <div className="codex-main flex flex-1 flex-col min-w-0">
+        <TopBar inspectorOpen={inspectorOpen} onToggleInspector={() => updateInspector(!inspectorOpen)} />
+        <div className="codex-workspace-body">
+          <div className="codex-conversation-column">
+            <main className="flex-1 min-h-0 overflow-hidden">
+              {hasContent ? <SessionView onOpenDiff={openDiff} /> : <EmptyState />}
+            </main>
+            <Composer />
+          </div>
+          {inspectorOpen && <>
+            <button className="inspector-backdrop" aria-label="Dismiss session details overlay" onClick={closeInspector} />
+            <SessionInspector onClose={closeInspector} onOpenDiff={openDiff} />
+          </>}
         </div>
       </div>
 

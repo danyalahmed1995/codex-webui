@@ -113,15 +113,15 @@ export function SessionList() {
   return (
     <div className="flex h-full flex-col">
       {/* 搜索框 */}
-      <div className="px-3 py-2 border-b border-[hsl(var(--overlay)/0.05)]">
+      <div className="sidebar-search px-3 pb-2">
         <div className="flex items-center gap-2">
-          <div className="flex flex-1 items-center gap-1.5 rounded-md border border-[hsl(var(--overlay)/0.1)] bg-[hsl(var(--surface-2))] px-2 py-1.5">
+          <div className="sidebar-search-input flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-2">
             <Search className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />
             <input
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder={t("sessions.search")}
-              className="flex-1 bg-transparent text-sm text-foreground placeholder:text-[hsl(var(--muted-foreground))] outline-none"
+              className="min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-[hsl(var(--muted-foreground))] outline-none"
             />
           </div>
           <button
@@ -136,7 +136,7 @@ export function SessionList() {
 
       {/* 项目 / 非项目对话：两个独立的顶层视图 */}
       <div
-        className="grid grid-cols-2 gap-1 border-b border-[hsl(var(--overlay)/0.06)] bg-[hsl(var(--surface))] px-3 py-2"
+        className="sidebar-tabs grid grid-cols-2 gap-1 px-3 pb-3"
         role="tablist"
         aria-label={t("sessions.categories")}
       >
@@ -153,7 +153,7 @@ export function SessionList() {
         >
           <Folder className="h-3.5 w-3.5" />
           {t("sessions.projects")}
-          <span className="font-mono text-[10px] opacity-60">{projectGroups.length}</span>
+          <span className="text-[10px] tabular-nums opacity-60">{projectGroups.length}</span>
         </button>
         <button
           type="button"
@@ -168,7 +168,7 @@ export function SessionList() {
         >
           <MessageSquare className="h-3.5 w-3.5" />
           {t("sessions.chats")}
-          <span className="font-mono text-[10px] opacity-60">{standaloneSessions.length}</span>
+          <span className="text-[10px] tabular-nums opacity-60">{standaloneSessions.length}</span>
         </button>
       </div>
 
@@ -193,7 +193,7 @@ export function SessionList() {
             </p>
           </div>
         ) : section === "projects" ? (
-          <div className="py-1">
+          <div className="px-2 py-1">
             {projectGroups.map(([cwd, items]) => (
               <SessionGroup
                 key={cwd}
@@ -209,7 +209,7 @@ export function SessionList() {
             ))}
           </div>
         ) : (
-          <ul className="py-1">
+          <ul className="px-2 py-1">
             {standaloneSessions.map((session) => (
               <SessionListItem
                 key={session.id}
@@ -251,9 +251,10 @@ function SessionGroup({
 }: SessionGroupProps) {
   const { t } = useLanguage();
   // 默认折叠（用户要求：项目菜单默认不展开）
-  const [collapsed, setCollapsed] = useState(true);
+  const [collapsed, setCollapsed] = useState(() => !items.some(item => item.id === activeId));
   const name = projectName(cwd);
   const hasRunningSession = items.some((item) => item.id === runningSessionId);
+  useEffect(() => { if (activeId && items.some(item => item.id === activeId)) setCollapsed(false); }, [activeId, items]);
 
   // 右键上下文菜单状态
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
@@ -299,14 +300,14 @@ function SessionGroup({
           setCollapsed((v) => !v);
         }}
         onContextMenu={handleContextMenu}
-        className="sticky top-0 z-10 group flex w-full items-start gap-1.5 bg-[hsl(var(--surface))] px-3 py-1.5 text-left hover:bg-[hsl(var(--overlay)/0.03)] transition-colors focus-ring border-b border-[hsl(var(--overlay)/0.05)]"
+        className="sidebar-project group flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left transition-colors focus-ring"
         title={cwd}
       >
-        <Folder className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[hsl(var(--muted-foreground))]" />
+        <Folder className="h-4 w-4 shrink-0 text-[hsl(var(--muted-foreground))]" />
         <div className="flex-1 min-w-0">
           {/* 项目标题：微软雅黑（跟随 --font-sans），移除 font-mono/uppercase/tracking */}
           <div className="flex items-center gap-1.5">
-            <span className="truncate text-xs font-semibold text-[hsl(var(--muted-foreground))]">
+            <span className="truncate text-sm font-medium text-foreground/90">
               {name}
             </span>
             <span className="shrink-0 text-xs text-[hsl(var(--muted-foreground))]/60">
@@ -321,7 +322,7 @@ function SessionGroup({
           </div>
           {/* 文件夹路径：标题下方显示完整 cwd，小字号淡色，超长截断 */}
           <div
-            className="mt-0.5 truncate text-[10px] leading-tight text-[hsl(var(--muted-foreground))]/50"
+            className="sr-only"
             title={cwd}
           >
             {cwd}
@@ -338,7 +339,7 @@ function SessionGroup({
               handleNewSession(e as unknown as React.MouseEvent);
             }
           }}
-          className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[hsl(var(--muted-foreground))] opacity-0 group-hover:opacity-100 hover:bg-[hsl(var(--overlay)/0.1)] hover:text-foreground transition-all focus-ring"
+          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[hsl(var(--muted-foreground))] opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-[hsl(var(--overlay)/0.1)] hover:text-foreground transition-all focus-ring"
           title={t("sessions.newChat")}
         >
           <Plus className="h-3.5 w-3.5" />
@@ -352,7 +353,7 @@ function SessionGroup({
         </span>
       </button>
       {!collapsed && (
-        <ul>
+        <ul className="sidebar-threads">
           {items.map((s) => (
             <SessionListItem
               key={s.id}

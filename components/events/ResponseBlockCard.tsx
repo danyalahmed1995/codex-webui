@@ -27,8 +27,10 @@ import { useState, useCallback } from "react";
 import type { FileChangeItem, ResponseItem, Usage } from "@/types/api";
 import { Brain, ChevronRight, Wrench, Copy, Check, Loader2 } from "lucide-react";
 import { EventCard } from "./EventCard";
+import { formatAgentDisplay } from "@/lib/ui/agent-display";
 import { Markdown } from "./Markdown";
 import { formatItemTime, formatDuration, formatTokens } from "@/lib/utils/format";
+import { useLanguage } from "@/components/i18n/LanguageProvider";
 import { useToast } from "@/stores/toast";
 // codex 官方 logo：渐变色 SVG。
 // Next.js 15 静态导入 SVG 返回 StaticImageData 对象，取 .src 得到实际资源 URL。
@@ -76,6 +78,7 @@ export function ResponseBlockCard({
   const [internalExpanded, setInternalExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
   const { toast } = useToast();
+  const { locale } = useLanguage();
 
   const copy = useCallback(() => {
     const text =
@@ -118,7 +121,7 @@ export function ResponseBlockCard({
       ? (intermediateMessages[0].text ?? "").replace(/\s+/g, " ").trim().slice(0, 100)
       : "";
 
-  const actionSummary = summarizeActions(actionItems);
+  const actionSummary = summarizeActions(actionItems, locale);
   const durationStr = formatDuration(turnMeta?.durationMs);
 
   // ---- 折叠头标签与展开状态 ----
@@ -134,14 +137,14 @@ export function ResponseBlockCard({
 
   // 折叠头标签
   const label = isCompletedTurn
-    ? "已处理"
+    ? (locale === "en" ? "Worked for" : "已处理")
     : isRunningTurn
-      ? "执行中"
+      ? (locale === "en" ? "Working" : "执行中")
       : hasReasoning
-        ? "思考过程"
+        ? (locale === "en" ? "Reasoning" : "思考过程")
         : hasActions
-          ? "执行动作"
-          : "中间输出";
+          ? (locale === "en" ? "Activity" : "执行动作")
+          : (locale === "en" ? "Intermediate output" : "中间输出");
 
   // 图标：completed/兜底用 Brain/Wrench，running 用 Loader2
   const Icon = isRunningTurn
@@ -168,7 +171,7 @@ export function ResponseBlockCard({
     : "";
 
   return (
-    <div className="timeline-item group relative flex gap-3 py-2 px-2">
+    <div className="timeline-item group relative flex gap-3 py-2 px-2 codex-agent-message">
       {/* 头像：无边框无背景，仅 logo 本身 */}
       <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center">
         {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -178,7 +181,7 @@ export function ResponseBlockCard({
       <div className="flex-1 min-w-0">
         {/* 头部：名字 + 时间戳（头像名字在最顶部） */}
         <div className="mb-1.5 flex items-center gap-2">
-          <span className="text-sm font-semibold text-foreground">codex</span>
+          <span className="text-sm font-semibold text-foreground">Codex</span>
           {timestamp && (
             <span
               className="text-xs text-[hsl(var(--muted-foreground))]"
@@ -191,7 +194,7 @@ export function ResponseBlockCard({
 
         {/* 可折叠过程块（在头像名字之下） */}
         {hasProcess && (
-          <div className="my-1 rounded-lg border border-[hsl(var(--overlay)/0.08)] bg-[hsl(var(--surface-2))]">
+          <div className="codex-activity my-2 rounded-xl border border-[hsl(var(--overlay)/0.08)] bg-[hsl(var(--surface-2))]">
             {/* 折叠头部 */}
             <div className="flex items-center gap-1 px-3 py-2 rounded-lg">
               {canToggle ? (
@@ -293,7 +296,7 @@ export function ResponseBlockCard({
                 {hasIntermediateMessages && (
                   <div className="space-y-1.5">
                     {intermediateMessages.map((item) => (
-                      <Markdown key={item.id}>{item.text}</Markdown>
+                      <Markdown key={item.id}>{formatAgentDisplay(item.text)}</Markdown>
                     ))}
                   </div>
                 )}
@@ -327,7 +330,7 @@ export function ResponseBlockCard({
         )}
 
         {/* 最终输出（始终展开） */}
-        {hasFinalMessage && <Markdown>{finalText}</Markdown>}
+        {hasFinalMessage && <Markdown>{formatAgentDisplay(finalText)}</Markdown>}
       </div>
 
       {/* 复制按钮（仅在有最终输出时显示） */}
@@ -350,17 +353,17 @@ export function ResponseBlockCard({
 }
 
 /** 生成动作计数摘要（如 "2 命令 · 1 文件"） */
-function summarizeActions(actions: ResponseItem[]): string {
+function summarizeActions(actions: ResponseItem[], locale: string): string {
   if (actions.length === 0) return "";
   const counts: Record<string, number> = {};
   for (const a of actions) {
     counts[a.type] = (counts[a.type] || 0) + 1;
   }
   const parts: string[] = [];
-  if (counts.command_execution) parts.push(`${counts.command_execution} 命令`);
-  if (counts.file_change) parts.push(`${counts.file_change} 文件`);
-  if (counts.web_search) parts.push(`${counts.web_search} 搜索`);
-  if (counts.mcp_tool_call) parts.push(`${counts.mcp_tool_call} 工具`);
-  if (counts.plan_update) parts.push(`${counts.plan_update} 计划`);
+  if (counts.command_execution) parts.push(`${counts.command_execution} ${locale === "en" ? "commands" : "命令"}`);
+  if (counts.file_change) parts.push(`${counts.file_change} ${locale === "en" ? "files" : "文件"}`);
+  if (counts.web_search) parts.push(`${counts.web_search} ${locale === "en" ? "searches" : "搜索"}`);
+  if (counts.mcp_tool_call) parts.push(`${counts.mcp_tool_call} ${locale === "en" ? "tools" : "工具"}`);
+  if (counts.plan_update) parts.push(`${counts.plan_update} ${locale === "en" ? "plans" : "计划"}`);
   return parts.join(" · ");
 }

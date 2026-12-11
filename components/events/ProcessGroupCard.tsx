@@ -13,6 +13,7 @@
  * 中间过程事件累积到同一组。
  */
 
+import { useLanguage } from "@/components/i18n/LanguageProvider";
 import { useState } from "react";
 import type { FileChangeItem, ResponseItem } from "@/types/api";
 import { Brain, ChevronRight, Wrench } from "lucide-react";
@@ -29,6 +30,7 @@ interface Props {
 
 export function ProcessGroupCard({ items, onOpenDiff, timestamp }: Props) {
   const [expanded, setExpanded] = useState(false);
+  const { locale } = useLanguage();
 
   // 分离 reasoning 与动作
   const reasoningItems = items.filter((i) => i.type === "reasoning");
@@ -47,7 +49,7 @@ export function ProcessGroupCard({ items, onOpenDiff, timestamp }: Props) {
   const previewText = reasoningText ? reasoningText.split("\n")[0].slice(0, 100) : "";
 
   // 动作计数摘要
-  const actionSummary = summarizeActions(actionItems);
+  const actionSummary = summarizeActions(actionItems, locale);
 
   const hasReasoning = reasoningText.length > 0 || hasEncrypted;
   const hasActions = actionItems.length > 0;
@@ -56,11 +58,11 @@ export function ProcessGroupCard({ items, onOpenDiff, timestamp }: Props) {
   if (!hasReasoning && !hasActions) return null;
 
   // 有思考文本时标题为「思考过程」，仅有动作时为「执行动作」
-  const label = hasReasoning ? "思考过程" : "执行动作";
+  const label = hasReasoning ? (locale === "en" ? "Reasoning" : "思考过程") : (locale === "en" ? "Activity" : "执行动作");
   const Icon = hasReasoning ? Brain : Wrench;
 
   return (
-    <div className="my-1 rounded-lg border border-[hsl(var(--overlay)/0.08)] bg-[hsl(var(--surface-2))]">
+    <div className="codex-activity my-2 rounded-xl border border-[hsl(var(--overlay)/0.08)] bg-[hsl(var(--surface-2))]">
       {/* 折叠头部 */}
       <button
         onClick={() => setExpanded((v) => !v)}
@@ -132,17 +134,17 @@ export function ProcessGroupCard({ items, onOpenDiff, timestamp }: Props) {
 }
 
 /** 生成动作计数摘要（如 "2 命令 · 1 文件"） */
-function summarizeActions(actions: ResponseItem[]): string {
+function summarizeActions(actions: ResponseItem[], locale: string): string {
   if (actions.length === 0) return "";
   const counts: Record<string, number> = {};
   for (const a of actions) {
     counts[a.type] = (counts[a.type] || 0) + 1;
   }
   const parts: string[] = [];
-  if (counts.command_execution) parts.push(`${counts.command_execution} 命令`);
-  if (counts.file_change) parts.push(`${counts.file_change} 文件`);
-  if (counts.web_search) parts.push(`${counts.web_search} 搜索`);
-  if (counts.mcp_tool_call) parts.push(`${counts.mcp_tool_call} 工具`);
-  if (counts.plan_update) parts.push(`${counts.plan_update} 计划`);
+  if (counts.command_execution) parts.push(`${counts.command_execution} ${locale === "en" ? "commands" : "命令"}`);
+  if (counts.file_change) parts.push(`${counts.file_change} ${locale === "en" ? "files" : "文件"}`);
+  if (counts.web_search) parts.push(`${counts.web_search} ${locale === "en" ? "searches" : "搜索"}`);
+  if (counts.mcp_tool_call) parts.push(`${counts.mcp_tool_call} ${locale === "en" ? "tools" : "工具"}`);
+  if (counts.plan_update) parts.push(`${counts.plan_update} ${locale === "en" ? "plans" : "计划"}`);
   return parts.join(" · ");
 }
