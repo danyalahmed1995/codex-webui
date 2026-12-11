@@ -123,3 +123,59 @@ test("history tolerates duplicate archive copies and corrupt files; tail usage w
     assert.equal(findRolloutFile(id),file);assert.equal((await readLatestUsageSnapshot(file)).contextTokens,22);
   }finally{if(before===undefined)delete process.env.CODEX_HOME;else process.env.CODEX_HOME=before;fs.rmSync(tmp,{recursive:true,force:true})}
 });
+
+test("async questions replace streamed text and expire on turn completion",()=>{
+  const {mapAsyncUserInput}=require("../lib/codex/app-server-events.ts");
+  const {pendingUserInputs}=require("../lib/ui/user-input.ts");
+  const item=mapAsyncUserInput("async-1",{type:"agentMessage",id:"message-1",delivery:"async",questions:[{title:"Language?",options:["Python","TypeScript","Rust","Rust"]}]});
+  assert.equal(item.mode,"async");assert.equal(item.id,"message-1");assert.equal(item.questions[0].options.length,3);
+  assert.equal(mapAsyncUserInput("bad",{type:"agentMessage",id:"msg",questions:[{title:"Language?"}]}),null);
+  let s=reducer(initialState,{type:"START_EXECUTION",resumeSessionId:null});
+  s=ev(s,{type:"turn.started"});
+  s=ev(s,{type:"agent.delta",itemId:"message-1",delta:"Language?"});
+  s=ev(s,{type:"item.completed",item});
+  assert.equal(s.timeline.length,2);assert.equal(pendingUserInputs(s).length,1);
+  s=ev(s,{type:"input.resolved",interactionId:"async-1",resolution:"answered"});
+  assert.equal(pendingUserInputs(s).length,0);assert.equal(s.timeline[1].item.resolution,"answered");
+  const next=mapAsyncUserInput("async-2",{type:"agentMessage",id:"message-2",delivery:"async",questions:[{title:"CLI or web?",options:["CLI","Web"]}]});
+  s=ev(s,{type:"item.completed",item:next});assert.equal(pendingUserInputs(s).length,1);
+  s=ev(s,{type:"turn.completed",usage:empty});assert.equal(pendingUserInputs(s).length,0);assert.equal(s.timeline[2].item.resolution,"expired");
+  s=reducer(s,{type:"START_EXECUTION",resumeSessionId:"test"});assert.equal(pendingUserInputs(s).length,0);
+});
+test("async responses steer the original turn, validate answers, and prevent duplicate sends",async()=>{
+  const {mapAsyncUserInput}=require("../lib/codex/app-server-events.ts");
+  const {registerInteraction,submitInteraction,clearConnectionInteractions}=require("../lib/codex/interactions.ts");
+  const item=mapAsyncUserInput("fixture-async",{type:"agentMessage",id:"m",delivery:"async",questions:[{title:"Language?",options:["Python","TypeScript"]}]});
+  let release;const calls=[];
+  const connection={request:async(method,params)=>{calls.push([method,params]);await new Promise(r=>release=r);return {turnId:"turn-1"}}};
+  registerInteraction(item.interactionId,{kind:"async",connection,threadId:"thread-1",turnId:"turn-1",questions:item.questions});
+  await assert.rejects(submitInteraction({interactionId:item.interactionId,answers:{wrong:["Python"]}}),e=>e.status===400);
+  const sent=submitInteraction({interactionId:item.interactionId,answers:{"question-1":["TypeScript"]}});
+  await assert.rejects(submitInteraction({interactionId:item.interactionId,text:"Python"}),e=>e.status===409);
+  assert.equal(calls.length,1);assert.equal(calls[0][0],"turn/steer");assert.equal(calls[0][1].expectedTurnId,"turn-1");assert.equal(calls[0][1].threadId,"thread-1");assert.match(calls[0][1].input[0].text,/TypeScript/);
+  release();await sent;
+  await assert.rejects(submitInteraction({interactionId:item.interactionId,text:"Rust"}),e=>e.status===404);
+  registerInteraction("fixture-async-2",{kind:"async",connection,threadId:"thread-1",turnId:"turn-1",questions:item.questions});
+  const typed=submitInteraction({interactionId:"fixture-async-2",text:"Web"});
+  assert.equal(calls[1][1].input[0].text,"Web");release();await typed;
+  clearConnectionInteractions(connection);
+});
+test("legacy blocking input still uses RPC response; failed async answers can be retried",async()=>{
+  const {registerInteraction,submitInteraction,clearConnectionInteractions,expireBlockingInteraction}=require("../lib/codex/interactions.ts");
+  const questions=[{id:"language",question:"Language?",header:"",isOther:false,isSecret:false,options:[{label:"Rust",description:""}]}];
+  let response;const blocking={respond:(id,payload)=>{response=[id,payload]}};
+  registerInteraction("blocking-fixture",{kind:"blocking",connection:blocking,requestId:7,questions});
+  await assert.rejects(submitInteraction({interactionId:"blocking-fixture",text:"Rust"}),e=>e.status===400);
+  await assert.rejects(submitInteraction({interactionId:"blocking-fixture",answers:{language:"Other"}}),e=>e.status===400);
+  await submitInteraction({interactionId:"blocking-fixture",answers:{language:"Rust"}});
+  assert.deepEqual(response,[7,{answers:{language:{answers:["Rust"]}}}]);
+  registerInteraction("expired-fixture",{kind:"blocking",connection:blocking,requestId:8,questions});
+  assert.equal(expireBlockingInteraction(blocking,8),"expired-fixture");
+  await assert.rejects(submitInteraction({interactionId:"expired-fixture",answers:{language:"Rust"}}),e=>e.status===404);
+  let fail=true;
+  const asyncConnection={request:async()=>{if(fail)throw new Error("temporary failure");return {turnId:"t"}}};
+  registerInteraction("retry-fixture",{kind:"async",connection:asyncConnection,threadId:"thread",turnId:"t",questions});
+  await assert.rejects(submitInteraction({interactionId:"retry-fixture",text:"Rust"}),e=>e.status===409);
+  fail=false;await submitInteraction({interactionId:"retry-fixture",text:"Rust"});
+  clearConnectionInteractions(asyncConnection);
+});

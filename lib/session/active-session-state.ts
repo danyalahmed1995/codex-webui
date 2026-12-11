@@ -86,6 +86,7 @@ export function reducer(state: ActiveSessionState, action: Action): ActiveSessio
           isReplay: false,
           isReplayLoading: false,
           resumeSessionId: action.resumeSessionId,
+          timeline: expireInputs(state.timeline),
         };
       }
 
@@ -154,6 +155,10 @@ function handleEvent(state: ActiveSessionState, event: SseEvent): ActiveSessionS
         ],
       };
 
+    case "input.resolved":
+      return { ...state, timeline: state.timeline.map(entry => entry.kind === "item" && entry.item.type === "user_input_request" && entry.item.interactionId === event.interactionId && entry.item.resolution !== "answered"
+        ? { ...entry, item: { ...entry.item, resolution: event.resolution } } : entry) };
+
     case "agent.delta": {
       const index = state.timeline.findIndex(entry => entry.kind === "item" && entry.item.id === event.itemId && entry.item.type === "agent_message");
       const entry = state.timeline[index];
@@ -206,7 +211,7 @@ function handleEvent(state: ActiveSessionState, event: SseEvent): ActiveSessionS
     }
 
     case "turn.completed": {
-      const timeline = state.timeline.map(entry => entry.kind === "item" && entry.pendingUserMessage ? { ...entry, pendingUserMessage: undefined } : entry);
+      const timeline = expireInputs(state.timeline).map(entry => entry.kind === "item" && entry.pendingUserMessage ? { ...entry, pendingUserMessage: undefined } : entry);
       for (let i = timeline.length - 1; i >= 0; i--) {
         const entry = timeline[i];
         if (entry.kind === "turn") {
@@ -238,7 +243,7 @@ function handleEvent(state: ActiveSessionState, event: SseEvent): ActiveSessionS
       return finishInterrupted(state, "aborted");
 
     case "turn.failed": {
-      const timeline = state.timeline.map(entry => entry.kind === "item" && entry.pendingUserMessage ? { ...entry, pendingUserMessage: undefined } : entry);
+      const timeline = expireInputs(state.timeline).map(entry => entry.kind === "item" && entry.pendingUserMessage ? { ...entry, pendingUserMessage: undefined } : entry);
       for (let i = timeline.length - 1; i >= 0; i--) {
         const entry = timeline[i];
         if (entry.kind === "turn" && entry.status === "running") {
@@ -303,7 +308,7 @@ function addUsage(a: Usage, b: Usage): Usage {
 
 function finishInterrupted(state: ActiveSessionState, status: "failed" | "aborted"): ActiveSessionState {
   const active = state.status === "running" || state.isReplayLoading;
-  const timeline = state.timeline.map(entry => entry.kind === "turn" && entry.status === "running"
+  const timeline = expireInputs(state.timeline).map(entry => entry.kind === "turn" && entry.status === "running"
     ? { ...entry, status }
     : entry.kind === "item" && entry.pendingUserMessage ? { ...entry, pendingUserMessage: undefined }
     : entry.kind === "item" && entry.item.type === "command_execution" && entry.item.status === "in_progress" ? { ...entry, item: { ...entry.item, status: "completed" as const } } : entry);
@@ -324,4 +329,9 @@ function handleEventBatch(state: ActiveSessionState, events: SseEvent[]): Active
   }
   flush();
   return next;
+}
+
+function expireInputs(timeline: ActiveSessionState["timeline"]): ActiveSessionState["timeline"] {
+  return timeline.map(entry => entry.kind === "item" && entry.item.type === "user_input_request" && !entry.item.resolution
+    ? { ...entry, item: { ...entry.item, resolution: "expired" as const } } : entry);
 }

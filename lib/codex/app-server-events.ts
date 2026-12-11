@@ -5,6 +5,7 @@ import type {
   Usage,
   UsageSnapshot,
   UserInputQuestion,
+  UserInputRequestItem,
   UserInputResponseRequest,
 } from "@/types/api";
 
@@ -28,13 +29,14 @@ export function mapUserInputRequest(
       interactionId,
       questions: params.questions,
       autoResolutionMs: params.autoResolutionMs,
+      mode: "blocking",
     },
     timestamp: new Date().toISOString(),
   };
 }
 
 export function normalizeUserInputAnswers(
-  answers: UserInputResponseRequest["answers"],
+  answers: NonNullable<UserInputResponseRequest["answers"]>,
 ): { answers: Record<string, { answers: string[] }> } {
   return {
     answers: Object.fromEntries(
@@ -157,4 +159,20 @@ export function mapAppServerRateLimits(value: unknown): RateLimits | null {
   }
   if (typeof raw.rateLimitReachedType === "string") result.rateLimitReachedType = raw.rateLimitReachedType;
   return Object.keys(result).length ? result : null;
+}
+
+/** Newer app-server clients receive async questions as an assistant message,
+ * not as a blocking JSON-RPC server request. Preserve its item ID so the
+ * question card replaces the streamed plain text rather than duplicating it. */
+export function mapAsyncUserInput(interactionId: string, item: Record<string, unknown>): UserInputRequestItem | null {
+  if (item.type !== "agentMessage" || item.delivery !== "async" || typeof item.id !== "string" || !Array.isArray(item.questions) || item.questions.length === 0) return null;
+  const questions: UserInputQuestion[] = [];
+  for (const raw of item.questions) {
+    if (!raw || typeof raw !== "object" || typeof raw.title !== "string" || !raw.title.trim()) return null;
+    const options = Array.isArray(raw.options)
+      ? [...new Set<string>((raw.options as unknown[]).filter((value): value is string => typeof value === "string" && Boolean(value.trim())))].map(label => ({ label, description: "" }))
+      : [];
+    questions.push({ id: `question-${questions.length + 1}`, header: "", question: raw.title, isOther: true, isSecret: false, options: options.length ? options : null });
+  }
+  return { id: item.id, type: "user_input_request", interactionId, questions, mode: "async", autoResolutionMs: null };
 }

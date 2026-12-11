@@ -74,7 +74,7 @@ It runs entirely locally. No server to deploy, no auth, no remote access — the
 | **Usage indicators** | Context usage remains specific to the selected conversation. Account rate limits in the session inspector are global, persist across session switches and page reloads, and are updated only by live execution rather than historical replay snapshots. If no browser cache exists, the app restores the most recently recorded account snapshot across sessions. |
 | **Composer** | A rounded prompt surface groups the composer, working directory, model, reasoning effort, execution mode, permissions, and keyboard hints. |
 | **Message bubbles** | User prompts use compact 8px vertical padding and a tight single-paragraph rhythm without changing multiline Markdown layout. |
-| **Interactive questions** | In Plan mode, structured `request_user_input` questions render as option/text cards; submitting an answer resumes the same turn through `/api/exec/respond`. |
+| **Interactive questions** | Blocking `request_user_input` and newer asynchronous assistant questions render as option/text cards. On a CLI supporting async questions, an answer can also be typed into the composer when a single question is pending. Answers go to the existing turn, not a new execution. |
 | **User attachments** | Image inputs appear as compact thumbnails above the message bubble with full-screen preview. The preview supports continuous mouse-wheel zoom; panning activates only when the zoomed image exceeds the viewport and stops at the image edges within a 16px visual buffer, while fit and zoom controls remain available. Other files use a compact filename/path card. Codex-injected file and browser metadata is hidden from the visible message. |
 | **Slash commands** | 15 codex CLI commands (`/approvals`, `/architect`, `/clear`, `/compact`, `/diff`, `/goal`, `/help`, `/init`, `/mode`, `/model`, `/plan`, `/review`, `/sandbox`, `/skills`, `/status`) with an autocomplete menu triggered by `/`. |
 | **Skills `@` completion** | Scan `~/.codex/skills/` and enabled plugins, insert skill references via `@`. |
@@ -195,7 +195,7 @@ Model, reasoning effort, collaboration mode, sandbox, approval policy, and the w
 
 ## Known limitations
 
-- **Structured questions require Plan mode.** Codex exposes `request_user_input` in Plan mode; Default mode executes tasks directly. Permission approvals are routed to Codex's automatic reviewer rather than rendered as user cards.
+- **Interactive questions depend on CLI capabilities.** Blocking questions use the server-request response mechanism; newer asynchronous questions use turn steering. A closed or interrupted turn cannot receive answers, and arbitrary mid-task steering is not supported unless an async question is pending. Permission approvals remain separate and are routed to Codex's automatic reviewer.
 - **Windows `.cmd` shim.** If codex is installed via npm on Windows, the app prefers launching `codex.js` through `node` to avoid `.cmd` shim / `shell:true` security issues. If that fails, set `CODEX_BIN` to the real executable.
 - **Single user.** No authentication, no multi-tenant isolation. Bind is `127.0.0.1` only.
 - **Single active stream per page.** Switching conversations during a live execution requires confirmation and stops the task. Background jobs and simultaneous execution across conversations are not implemented.

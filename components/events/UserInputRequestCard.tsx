@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Check, Loader2, MessageCircleQuestion } from "lucide-react";
 import type { UserInputRequestItem } from "@/types/api";
 import { cn } from "@/lib/utils/cn";
+import { useActiveSession } from "@/stores/active-session";
+import { pendingUserInputs, sendUserInput } from "@/lib/ui/user-input";
 import { useLanguage } from "@/components/i18n/LanguageProvider";
 
 export function UserInputRequestCard({ item }: { item: UserInputRequestItem }) {
@@ -11,18 +13,21 @@ export function UserInputRequestCard({ item }: { item: UserInputRequestItem }) {
   const [selected, setSelected] = useState<Record<string, string>>({});
   const [custom, setCustom] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [submitted, setSubmitted] = useState(false);
+  const { state, dispatchEvent } = useActiveSession();
+  const submitted = item.resolution === "answered";
+  const active = pendingUserInputs(state).some(question => question.interactionId === item.interactionId);
+  const inactive = !active || submitted;
   const [error, setError] = useState<string | null>(null);
   const [remainingMs, setRemainingMs] = useState(item.autoResolutionMs);
 
   useEffect(() => {
-    if (item.autoResolutionMs == null) return;
+    if (item.autoResolutionMs == null || inactive) return;
     const startedAt = Date.now();
     const timer = window.setInterval(() => {
       setRemainingMs(Math.max(0, item.autoResolutionMs! - (Date.now() - startedAt)));
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [item.autoResolutionMs]);
+  }, [item.autoResolutionMs, inactive]);
 
   const isComplete = useMemo(
     () => item.questions.every((question) => {
@@ -35,7 +40,7 @@ export function UserInputRequestCard({ item }: { item: UserInputRequestItem }) {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!isComplete || isSubmitting || submitted) return;
+    if (!isComplete || isSubmitting || inactive) return;
     const answers = Object.fromEntries(item.questions.map((question) => {
       const value = selected[question.id] === "__other__" || !question.options?.length
         ? custom[question.id].trim()
@@ -46,16 +51,9 @@ export function UserInputRequestCard({ item }: { item: UserInputRequestItem }) {
     setIsSubmitting(true);
     setError(null);
     try {
-      const response = await fetch("/api/exec/respond", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ interactionId: item.interactionId, answers }),
-      });
-      if (!response.ok) {
-        const body = await response.json().catch(() => null) as { error?: string } | null;
-        throw new Error(body?.error ?? `HTTP ${response.status}`);
-      }
-      setSubmitted(true);
+      await sendUserInput({ interactionId: item.interactionId, answers });
+      dispatchEvent({ type: "input.resolved", interactionId: item.interactionId, resolution: "answered" });
+      setCustom({});
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -72,10 +70,10 @@ export function UserInputRequestCard({ item }: { item: UserInputRequestItem }) {
           </span>
           <div className="min-w-0">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">{t("question.title")}</h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400">{t("question.subtitle")}</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">{item.mode === "async" ? t("question.asyncSubtitle") : t("question.subtitle")}</p>
           </div>
         </div>
-        {remainingMs != null && !submitted && (
+        {remainingMs != null && !inactive && (
           <span className="shrink-0 rounded-full bg-white/80 px-2 py-1 font-mono text-[11px] text-slate-500 dark:bg-slate-900/60">
             {remainingMs > 0 ? `${Math.ceil(remainingMs / 1000)}s` : t("question.waiting")}
           </span>
@@ -84,7 +82,7 @@ export function UserInputRequestCard({ item }: { item: UserInputRequestItem }) {
 
       <form onSubmit={submit} className="space-y-5 p-4">
         {item.questions.map((question) => (
-          <fieldset key={question.id} disabled={submitted || isSubmitting} className="min-w-0">
+          <fieldset key={question.id} disabled={inactive || isSubmitting} className="min-w-0">
             <legend className="mb-2 block w-full">
               <span className="mr-2 text-[11px] font-semibold uppercase tracking-wide text-blue-600 dark:text-blue-400">{question.header}</span>
               <span className="text-sm font-medium text-slate-900 dark:text-slate-100">{question.question}</span>
@@ -116,7 +114,7 @@ export function UserInputRequestCard({ item }: { item: UserInputRequestItem }) {
                       </span>
                       <span className="min-w-0">
                         <span className="block text-sm font-medium text-slate-800 dark:text-slate-200">{option.label}</span>
-                        <span className="mt-0.5 block text-xs leading-5 text-slate-500 dark:text-slate-400">{option.description}</span>
+                        {option.description && <span className="mt-0.5 block text-xs leading-5 text-slate-500 dark:text-slate-400">{option.description}</span>}
                       </span>
                     </label>
                   );
@@ -161,15 +159,15 @@ export function UserInputRequestCard({ item }: { item: UserInputRequestItem }) {
         ))}
 
         <div className="flex items-center justify-between gap-3 border-t border-blue-200/70 pt-3 dark:border-blue-900/60">
-          <p className="min-w-0 text-xs text-red-600 dark:text-red-400">{error}</p>
+          <p role={error ? "alert" : undefined} className="min-w-0 text-xs text-red-600 dark:text-red-400">{error}</p>
           <button
             type="submit"
-            disabled={!isComplete || isSubmitting || submitted}
+            disabled={!isComplete || isSubmitting || inactive}
             className="ml-auto inline-flex h-9 shrink-0 items-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-45"
           >
             {isSubmitting && <Loader2 className="size-4 animate-spin" />}
             {submitted && <Check className="size-4" />}
-            {submitted ? t("question.submitting") : t("question.submit")}
+            {submitted ? t("question.answered") : inactive ? t("question.expired") : t("question.submit")}
           </button>
         </div>
       </form>

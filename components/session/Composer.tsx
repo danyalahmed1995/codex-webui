@@ -19,6 +19,7 @@ import { confirmSessionNavigation, isLiveStreamActive } from "@/hooks/stream-con
 import { useExecStream } from "@/hooks/useExecStream";
 import { useConfig } from "@/hooks/useConfig";
 import { useSkills } from "@/hooks/useSkills";
+import { pendingUserInputs, sendUserInput } from "@/lib/ui/user-input";
 import { useActiveSession } from "@/stores/active-session";
 import { ArrowUp, Square, CornerDownLeft, History, Sparkles } from "lucide-react";
 import { SlashCommandMenu } from "./SlashCommandMenu";
@@ -36,7 +37,7 @@ export function Composer() {
   const { prefs } = useConfig();
   const { skills } = useSkills();
   const { run, abort, isRunning } = useExecStream();
-  const { state, dispatch } = useActiveSession();
+  const { state, dispatch, dispatchEvent } = useActiveSession();
   // Keep unsent drafts scoped to the conversation (or new-session directory).
   const draftKey = state.resumeSessionId || `new:${prefs?.cwd ?? ""}`;
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -57,6 +58,12 @@ export function Composer() {
   const running = isRunning || state.status === "running" || state.isReplayLoading;
   const disabled = !prefs?.cwd;
   const resumeId = state.resumeSessionId;
+  const pending = useMemo(() => pendingUserInputs(state), [state]);
+  const asyncQuestion = pending.length === 1 && pending[0].mode === "async" ? pending[0] : undefined;
+  const [sendingAnswer, setSendingAnswer] = useState(false);
+  const [answerError, setAnswerError] = useState<string | null>(null);
+  const answerLock = useRef(false);
+  useEffect(() => setAnswerError(null), [asyncQuestion?.interactionId, resumeId]);
 
   // 从输入值中提取 slash 前缀（仅在首字符为 / 且未含空格时触发）
   const slashPrefix = useMemo(() => {
@@ -177,7 +184,23 @@ export function Composer() {
 
   const send = useCallback(() => {
     const prompt = value.trim();
-    if (!prompt || running || disabled || !prefs?.cwd || isLiveStreamActive()) return;
+    if (!prompt) return;
+    if (asyncQuestion) {
+      if (answerLock.current) return;
+      answerLock.current = true;
+      setSendingAnswer(true);
+      setAnswerError(null);
+      void sendUserInput({ interactionId: asyncQuestion.interactionId, text: prompt })
+        .then(() => {
+          dispatchEvent({ type: "input.resolved", interactionId: asyncQuestion.interactionId, resolution: "answered" });
+          // Clear only the submitted draft, never text typed in another session.
+          setDrafts(previous => previous[draftKey] === value ? { ...previous, [draftKey]: "" } : previous);
+        })
+        .catch(error => setAnswerError(error instanceof Error ? error.message : String(error)))
+        .finally(() => { answerLock.current = false; setSendingAnswer(false); });
+      return;
+    }
+    if (running || disabled || !prefs?.cwd || isLiveStreamActive()) return;
 
     run({
       prompt,
@@ -191,11 +214,12 @@ export function Composer() {
       resumeSessionId: resumeId ?? undefined,
     });
     setValue("");
-  }, [value, running, disabled, prefs, run, resumeId, setValue]);
+  }, [value, running, disabled, prefs, run, resumeId, setValue, asyncQuestion, dispatchEvent, draftKey]);
 
   const onKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
       if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+      if (asyncQuestion && e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); return; }
       // skill 菜单打开时优先处理（与 slash 菜单互斥，不会同时打开）
       if (skillOpen && filteredSkills.length > 0) {
         if (e.key === "ArrowDown") {
@@ -281,6 +305,7 @@ export function Composer() {
       }
     },
     [
+      asyncQuestion,
       skillOpen,
       filteredSkills,
       skillIndex,
@@ -302,7 +327,7 @@ export function Composer() {
       <div className="mx-auto max-w-4xl">
         <div className="relative">
           {/* slash 命令补全菜单 */}
-          {slashOpen && filteredCommands.length > 0 && (
+          {!asyncQuestion && slashOpen && filteredCommands.length > 0 && (
             <SlashCommandMenu
               commands={filteredCommands}
               selectedIndex={slashIndex}
@@ -312,7 +337,7 @@ export function Composer() {
           )}
 
           {/* skill 补全菜单（/skills @ 触发） */}
-          {skillOpen && filteredSkills.length > 0 && (
+          {!asyncQuestion && skillOpen && filteredSkills.length > 0 && (
             <SkillMenu
               skills={filteredSkills}
               selectedIndex={skillIndex}
@@ -333,10 +358,10 @@ export function Composer() {
               value={value}
               onChange={(e) => setValue(e.target.value)}
               onKeyDown={onKeyDown}
-              disabled={disabled || state.isReplayLoading || (isRunning && !resumeId)}
+              disabled={asyncQuestion ? sendingAnswer : disabled || state.isReplayLoading || (isRunning && !resumeId)}
               rows={1}
               placeholder={
-                state.isReplayLoading ? "Loading conversation history…" : disabled
+                asyncQuestion ? t("question.placeholder") : state.isReplayLoading ? "Loading conversation history…" : disabled
                   ? t("composer.setCwd")
                   : resumeId
                     ? t("composer.continue")
@@ -356,18 +381,20 @@ export function Composer() {
               >
                 <Square className="h-3.5 w-3.5 fill-current" />
               </button>
-            ) : (
+            ) : null}
+            {(!running || asyncQuestion) && (
               <button
                 onClick={send}
-                disabled={!value.trim() || disabled}
+                disabled={!value.trim() || (asyncQuestion ? sendingAnswer : disabled)}
                 className="codex-send inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-30 disabled:cursor-not-allowed focus-ring"
-                title="Send (Enter)"
+                title={asyncQuestion ? t("question.sendAnswer") : "Send (Enter)"}
               >
                 <ArrowUp className="h-4 w-4" />
               </button>
             )}
             </div>
           </div>
+          {answerError && asyncQuestion && <p role="alert" className="px-2 pt-2 text-xs text-[hsl(var(--danger))]">{answerError}</p>}
         </div>
 
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-1">

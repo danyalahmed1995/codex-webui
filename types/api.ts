@@ -253,12 +253,15 @@ export interface UserInputRequestItem {
   interactionId: string;
   questions: UserInputQuestion[];
   autoResolutionMs: number | null;
+  mode?: "blocking" | "async";
+  resolution?: "answered" | "expired";
 }
 
 /** POST /api/exec/respond 请求体。 */
 export interface UserInputResponseRequest {
   interactionId: string;
-  answers: Record<string, string[] | string>;
+  answers?: Record<string, string[] | string>;
+  text?: string;
 }
 
 /** error item */
@@ -443,7 +446,8 @@ export type SseEvent =
   | CodexEvent
   | SessionMetaSseEvent
   | RateLimitsUpdatedSseEvent
-  | UsageUpdatedSseEvent;
+  | UsageUpdatedSseEvent
+  | { type: "input.resolved"; interactionId: string; resolution: "answered" | "expired" };
 
 // ---------------------------------------------------------------------------
 // 配置

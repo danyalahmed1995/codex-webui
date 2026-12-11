@@ -8,6 +8,7 @@ import { validateExecRequest } from "@/lib/codex/args";
 import { AppServerConnection } from "@/lib/codex/app-server";
 import {
   mapAppServerItem,
+  mapAsyncUserInput,
   mapAppServerRateLimits,
   mapTokenUsage,
   mapUserInputRequest,
@@ -15,6 +16,7 @@ import {
 } from "@/lib/codex/app-server-events";
 import {
   clearConnectionInteractions,
+  expireBlockingInteraction,
   registerInteraction,
 } from "@/lib/codex/interactions";
 
@@ -54,6 +56,7 @@ export async function POST(request: NextRequest): Promise<Response> {
 
     let latestUsage = EMPTY_USAGE;
     let terminal = false;
+    const seenAsyncQuestions = new Set<string>();
     try {
       const common = {
         cwd: req.cwd,
@@ -121,6 +124,16 @@ export async function POST(request: NextRequest): Promise<Response> {
         } else if (method === "item/completed") {
           const item = params.item as Record<string, unknown> | undefined;
           if (item) {
+            const interactionId = randomUUID();
+            const question = mapAsyncUserInput(interactionId, item);
+            const turnId = eventTurnId ?? activeTurn;
+            if (question && turnId) {
+              if (seenAsyncQuestions.has(question.id)) continue;
+              seenAsyncQuestions.add(question.id);
+              registerInteraction(interactionId, { kind: "async", connection, threadId, turnId, questions: question.questions });
+              await emit({ type: "item.completed", item: question, timestamp: new Date().toISOString() });
+              continue;
+            }
             for (const mapped of mapAppServerItem(item)) {
               await emit({ type: "item.completed", item: mapped, timestamp: new Date().toISOString() });
             }
@@ -134,8 +147,12 @@ export async function POST(request: NextRequest): Promise<Response> {
           await emit({ type: "usage.updated", snapshot });
         } else if (method === "item/tool/requestUserInput" && message.id !== undefined) {
           const interactionId = randomUUID();
-          registerInteraction(interactionId, { connection, requestId: message.id });
-          await emit(mapUserInputRequest(interactionId, params as unknown as AppServerUserInputParams));
+          const input = params as unknown as AppServerUserInputParams;
+          registerInteraction(interactionId, { kind: "blocking", connection, requestId: message.id, questions: input.questions });
+          await emit(mapUserInputRequest(interactionId, input));
+        } else if (method === "serverRequest/resolved" && (typeof params.requestId === "string" || typeof params.requestId === "number")) {
+          const interactionId = expireBlockingInteraction(connection, params.requestId);
+          if (interactionId) await emit({ type: "input.resolved", interactionId, resolution: "expired" });
         } else if (method === "turn/completed") {
           const turn = (params.turn ?? {}) as Record<string, unknown>;
           terminal = true;
