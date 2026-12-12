@@ -621,3 +621,21 @@ test("native discovery coalesces requests, caches results, refreshes explicitly 
   await assert.rejects(catalogDirectory("relative"),e=>e.status===400);
   await assert.rejects(catalogDirectory(path.join(os.tmpdir(),"missing-catalog-fixture-019fa17a")),e=>e.status===400);
 });
+
+test("workspace palette restores only valid preferences without changing light/dark or performance settings",()=>{
+  const {parseWorkspaceStyle,WORKSPACE_STYLE_BOOTSTRAP,WORKSPACE_STYLE_KEY}=require("../lib/ui/workspace-style.ts");
+  const vm=require("node:vm");
+  assert.equal(parseWorkspaceStyle(null),"codex");
+  assert.equal(parseWorkspaceStyle("claude"),"claude");
+  assert.equal(parseWorkspaceStyle("unknown"),"codex");
+  for(const raw of [null,"codex","claude","invalid",'"claude"']){
+    const root={dataset:{codexBlur:"off",codexAnimations:"off",codexEffects:"off"},className:"dark"};
+    vm.runInNewContext(WORKSPACE_STYLE_BOOTSTRAP,{document:{documentElement:root},localStorage:{getItem:key=>{assert.equal(key,WORKSPACE_STYLE_KEY);return raw}}});
+    assert.equal(root.dataset.workspaceStyle,parseWorkspaceStyle(raw));
+    assert.equal(root.className,"dark");
+    assert.equal(root.dataset.codexAnimations,"off");
+  }
+  const root={dataset:{}};
+  vm.runInNewContext(WORKSPACE_STYLE_BOOTSTRAP,{document:{documentElement:root},localStorage:{getItem(){throw Error("storage blocked")}}});
+  assert.equal(root.dataset.workspaceStyle,"codex");
+});

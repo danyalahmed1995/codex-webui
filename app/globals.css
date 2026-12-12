@@ -727,3 +727,101 @@ html, body { font-family: var(--font-sans); font-size: 15px; }
 .catalog-footer { display:flex; align-items:center; justify-content:space-between; gap:12px; }
 .catalog-footer p { font-size:10px; line-height:1.5; color:hsl(var(--muted-foreground)); }
 @media (max-width:500px) { .catalog-content { padding:14px; gap:9px; } .catalog-tabs button { gap:4px; } .catalog-tabs button svg { display:none; } .catalog-list { min-height:80px; } .catalog-computer { padding:9px; gap:8px; } }
+
+/* Workspace palettes. The existing dark class still controls dark variants,
+   native form color schemes and syntax highlighting. No new fonts or assets. */
+:root[data-workspace-style="claude"] {
+  --background: 48 33% 97%;
+  --surface: 43 29% 94%;
+  --surface-2: 40 23% 91%;
+  --foreground: 35 14% 16%;
+  --muted: 35 10% 55%;
+  --muted-foreground: 34 11% 38%;
+  --border: 36 19% 82%;
+  --border-subtle: 40 19% 89%;
+  --sidebar: 43 27% 93%;
+  --sidebar-hover: 38 27% 89%;
+  --sidebar-active: 24 37% 86%;
+  --prompt: 48 38% 99%;
+  --bubble: 39 28% 90%;
+  --glass: 48 33% 97%;
+  --primary: 17 54% 38%;
+  --primary-foreground: 0 0% 100%;
+  --accent: 31 70% 33%;
+  --neutral-button: 17 55% 42%;
+  --neutral-button-text: 48 33% 98%;
+  --info: 212 63% 39%;
+  --success: 144 54% 32%;
+  --warning: 31 75% 35%;
+  --style-focus: 17 54% 38%;
+}
+:root.dark[data-workspace-style="claude"] {
+  --background: 40 7% 14%;
+  --surface: 36 8% 17%;
+  --surface-2: 37 8% 19%;
+  --foreground: 42 25% 92%;
+  --muted: 36 9% 47%;
+  --muted-foreground: 39 13% 72%;
+  --border: 35 11% 29%;
+  --border-subtle: 36 10% 22%;
+  --sidebar: 40 7% 12%;
+  --sidebar-hover: 36 12% 19%;
+  --sidebar-active: 23 22% 24%;
+  --prompt: 36 9% 18%;
+  --bubble: 36 11% 22%;
+  --glass: 38 8% 15%;
+  --primary: 17 65% 66%;
+  --primary-foreground: 35 20% 11%;
+  --accent: 37 72% 67%;
+  --neutral-button: 17 65% 64%;
+  --neutral-button-text: 35 20% 10%;
+  --info: 210 64% 72%;
+  --success: 145 45% 64%;
+  --warning: 37 72% 67%;
+  --style-focus: 17 65% 66%;
+}
+:root[data-workspace-style="claude"] .sidebar-chat-row.sidebar-chat-active {
+  box-shadow: inset 2px 0 0 hsl(var(--primary) / .8);
+}
+:root[data-workspace-style="claude"] .codex-composer:focus-within {
+  border-color: hsl(var(--primary) / .45);
+}
+:root[data-workspace-style="claude"] .codex-welcome-icon {
+  background: radial-gradient(ellipse at 45% 20%, hsl(var(--primary) / .12), transparent 80%), hsl(var(--surface));
+  box-shadow: 0 8px 24px hsl(var(--primary) / .09);
+}
+/* Keep semantic success, warning, error and question colors distinct from
+   the decorative accent. Use the shared palette for normal Markdown text. */
+:root[data-workspace-style="claude"] .prose {
+  --tw-prose-body: hsl(var(--foreground));
+  --tw-prose-headings: hsl(var(--foreground));
+  --tw-prose-lead: hsl(var(--muted-foreground));
+  --tw-prose-bold: hsl(var(--foreground));
+  --tw-prose-counters: hsl(var(--muted-foreground));
+  --tw-prose-bullets: hsl(var(--muted-foreground));
+  --tw-prose-hr: hsl(var(--border));
+  --tw-prose-quotes: hsl(var(--muted-foreground));
+  --tw-prose-captions: hsl(var(--muted-foreground));
+  --tw-prose-th-borders: hsl(var(--border));
+  --tw-prose-td-borders: hsl(var(--border-subtle));
+}
+.workspace-style-options { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; }
+.workspace-style-option { min-width:0; text-align:left; padding:7px; border:1px solid hsl(var(--border)); border-radius:11px; background:hsl(var(--background)); }
+.workspace-style-option:hover { border-color:hsl(var(--overlay) / .3); }
+.workspace-style-option[aria-pressed="true"] { border-color:hsl(var(--primary)); }
+.workspace-style-name { display:flex; align-items:center; justify-content:space-between; padding:7px 3px 1px; font-size:12px; font-weight:550; }
+.workspace-style-name svg { color:hsl(var(--primary)); flex-shrink:0; }
+.workspace-style-help { font-size:11px; line-height:1.5; color:hsl(var(--muted-foreground)); margin-top:7px; }
+.style-preview { --mini-bg:#171717; --mini-side:#242424; --mini-text:#a8a8a8; --mini-accent:#e5e5e5; --mini-box:#303030; display:flex; height:76px; overflow:hidden; border-radius:7px; border:1px solid hsl(var(--border-subtle)); background:var(--mini-bg); }
+.style-preview-claude { --mini-bg:#262421; --mini-side:#211f1c; --mini-text:#c9bfae; --mini-accent:#d97757; --mini-box:#38322e; }
+:root:not(.dark) .style-preview-codex { --mini-bg:#fcfcfc; --mini-side:#ececec; --mini-text:#989898; --mini-accent:#252525; --mini-box:#e5e5e5; }
+:root:not(.dark) .style-preview-claude { --mini-bg:#faf9f5; --mini-side:#f0eee6; --mini-text:#a69c8f; --mini-accent:#bc5d3f; --mini-box:#e8e1d6; }
+.style-preview-sidebar { display:flex; flex-direction:column; gap:6px; flex:0 0 29%; padding:10px 7px; background:var(--mini-side); }
+.style-preview-sidebar i, .style-preview-main > i { display:block; height:3px; border-radius:3px; background:var(--mini-text); opacity:.65; }
+.style-preview-sidebar i:first-child { width:68%; background:var(--mini-accent); opacity:1; }
+.style-preview-sidebar i:last-child { width:74%; }
+.style-preview-main { flex:1; min-width:0; display:flex; flex-direction:column; gap:5px; padding:10px; }
+.style-preview-main > i:first-child { width:53%; height:4px; opacity:.9; }
+.style-preview-main > i:nth-child(3) { width:72%; }
+.style-preview-composer { display:flex; align-items:center; justify-content:flex-end; background:var(--mini-box); height:17px; border-radius:5px; margin-top:auto; padding:3px; }
+.style-preview-composer b { width:10px; height:10px; border-radius:3px; background:var(--mini-accent); }

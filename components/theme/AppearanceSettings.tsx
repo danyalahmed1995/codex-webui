@@ -7,6 +7,7 @@ import { useTheme } from "next-themes";
 import { Settings2, X, Gauge, Check, Sun, Moon, Monitor } from "lucide-react";
 import { useLanguage } from "@/components/i18n/LanguageProvider";
 import type { LanguagePreference } from "@/lib/i18n/messages";
+import { WORKSPACE_STYLE_KEY, WORKSPACE_STYLES, parseWorkspaceStyle, type WorkspaceStyle } from "@/lib/ui/workspace-style";
 import { APPEARANCE_KEY, DEFAULT_APPEARANCE, parseAppearance, isPerformanceMode, togglePerformanceMode, type Appearance } from "@/lib/ui/appearance";
 
 export function AppearanceSettings() {
@@ -15,15 +16,26 @@ export function AppearanceSettings() {
   const { t, preference, setPreference } = useLanguage();
   const [appearance, setAppearance] = useState<Appearance>(DEFAULT_APPEARANCE);
   const [ready, setReady] = useState(false);
+  const [workspaceStyle, setWorkspaceStyle] = useState<WorkspaceStyle>("codex");
   const dialog = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
     const read = () => {
       try { setAppearance(parseAppearance(localStorage.getItem(APPEARANCE_KEY))); } catch { /* private storage */ }
     };
+    const readStyle = () => {
+      let style: WorkspaceStyle = "codex";
+      try { style = parseWorkspaceStyle(localStorage.getItem(WORKSPACE_STYLE_KEY)); } catch { /* storage unavailable */ }
+      document.documentElement.dataset.workspaceStyle = style;
+      setWorkspaceStyle(style);
+    };
     read();
+    readStyle();
     setReady(true);
-    const sync = (event: StorageEvent) => { if (event.key === APPEARANCE_KEY || event.key === null) read(); };
+    const sync = (event: StorageEvent) => {
+      if (event.key === APPEARANCE_KEY || event.key === null) read();
+      if (event.key === WORKSPACE_STYLE_KEY || event.key === null) readStyle();
+    };
     window.addEventListener("storage", sync);
     return () => window.removeEventListener("storage", sync);
   }, []);
@@ -36,6 +48,12 @@ export function AppearanceSettings() {
     root.dataset.codexEffects = appearance.effects ? "on" : "off";
     try { localStorage.setItem(APPEARANCE_KEY, JSON.stringify(appearance)); } catch { /* private storage */ }
   }, [appearance, ready]);
+
+  function changeWorkspaceStyle(style: WorkspaceStyle) {
+    document.documentElement.dataset.workspaceStyle = style;
+    setWorkspaceStyle(style);
+    try { localStorage.setItem(WORKSPACE_STYLE_KEY, style); } catch { /* palette still applies for this page */ }
+  }
 
   const performance = isPerformanceMode(appearance);
   const toggles = [
@@ -62,7 +80,20 @@ export function AppearanceSettings() {
             <button type="button" className="codex-icon-button focus-ring" onClick={() => dialog.current?.close()} aria-label={t("appearance.close")}><X size={19} /></button>
           </header>
           <section className="appearance-section">
-            <h3>{t("theme.label")}</h3>
+            <h3>{t("style.label")}</h3>
+            <div className="workspace-style-options">
+              {WORKSPACE_STYLES.map(style => (
+                <button type="button" key={style} aria-pressed={ready && workspaceStyle === style} className="workspace-style-option focus-ring" onClick={() => changeWorkspaceStyle(style)}>
+                  <span aria-hidden="true" className={`style-preview style-preview-${style}`}>
+                    <span className="style-preview-sidebar"><i/><i/><i/></span>
+                    <span className="style-preview-main"><i/><i/><i/><span className="style-preview-composer"><b/></span></span>
+                  </span>
+                  <span className="workspace-style-name">{t(style === "codex" ? "style.codex" : "style.claude")}{ready && workspaceStyle === style && <Check size={14}/>}</span>
+                </button>
+              ))}
+            </div>
+            <p className="workspace-style-help">{t("style.description")}</p>
+            <h3 className="mt-4">{t("theme.label")}</h3>
             <div className="appearance-themes">
               {themes.map(({ value, label, Icon }) => (
                 <button type="button" key={value} aria-pressed={ready && theme === value} className="appearance-theme focus-ring" onClick={() => setTheme(value)}>

@@ -1,3 +1,4 @@
+import { WORKSPACE_STYLE_BOOTSTRAP } from "@/lib/ui/workspace-style";
 import type { Metadata } from "next";
 import "./globals.css";
 import "katex/dist/katex.min.css";
@@ -20,7 +21,8 @@ export default function RootLayout({
     // suppressHydrationWarning：next-themes 在 html 上注入 class，SSR/Client 必然不同
     <html lang="en" suppressHydrationWarning>
       <head>
-        {/* 系统字体回退，避免外部网络依赖 */}
+        {/* Restore the palette before the first paint, independently of dark/light mode. */}
+        <script dangerouslySetInnerHTML={{ __html: WORKSPACE_STYLE_BOOTSTRAP }} />
       </head>
       <body className="antialiased min-h-screen">
         <ThemeProvider

@@ -2,6 +2,11 @@ export type Locale = "zh-CN" | "en";
 export type LanguagePreference = Locale | "system";
 
 const en = {
+  "style.label": "Workspace style",
+  "style.codex": "Codex",
+  "style.claude": "Claude Code",
+  "style.description": "Choose a visual palette. Light, dark and system mode work with either style.",
+
   "catalog.title": "Plugins & Skills",
   "catalog.subtitle": "Capabilities discovered directly from your installed Codex CLI.",
   "catalog.scope": "Workspace",
@@ -180,6 +185,11 @@ const en = {
 export type MessageKey = keyof typeof en;
 
 const zh: Record<MessageKey, string> = {
+  "style.label": "工作区风格",
+  "style.codex": "Codex",
+  "style.claude": "Claude Code",
+  "style.description": "选择界面配色。两种风格均支持浅色、深色和系统模式。",
+
   "catalog.title": "插件与技能",
   "catalog.subtitle": "直接从已安装的 Codex CLI 发现的功能。",
   "catalog.scope": "工作区",

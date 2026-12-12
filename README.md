@@ -27,7 +27,7 @@ The original agent, local authentication, and session storage remain unchanged. 
 - Faster compressed session indexing using native Node.js Zstandard decompression when available, with a JavaScript fallback and early stream cleanup.
 - Redesigned project sidebar, conversation view, and integrated prompt composer.
 - Toggleable right-hand session inspector with live Git branch and uncommitted file count, recorded diffs, context usage, account limits, and session details.
-- Persistent light, dark, and system themes, plus independent blur, animation, and visual-effect controls.
+- Persistent Codex and Claude Code-inspired palettes, each with light, dark, and system modes, plus independent blur, animation, and visual-effect controls.
 - One-click performance mode for users who prefer a simpler rendering path.
 - Preserved virtualized scrolling, local session replay, and localhost-only API protections.
 
@@ -86,7 +86,7 @@ It runs entirely locally. No server to deploy, no auth, no remote access — the
 | **Response images** | Markdown images use bounded, theme-aware rendering. Local images under `~/.codex/visualizations/` are served through a guarded read-only endpoint; blocked or missing images show a compact fallback instead of a broken element. |
 | **Virtual scrolling** | `@tanstack/react-virtual` with dynamic measurement keeps long sessions (hundreds of events) smooth. |
 | **Abort** | Stop button (or closing the tab after confirming the browser warning) aborts the fetch, terminates the codex child process, and leaves the partial rollout on disk for resume. |
-| **Appearance** | Persistent light/dark/system theme, independently configurable blur, animations and decorative effects, plus one-click performance mode. |
+| **Appearance** | Persistent Codex/Claude Code-inspired style and independent light/dark/system mode, independently configurable blur, animations and decorative effects, plus one-click performance mode. |
 | **Git inspector** | Toggleable panel reads the selected working directory's actual Git branch and counts staged, unstaged and untracked changes without modifying the repository. Refreshes while open and can display recorded session patches. |
 | **Interface language** | Follows the system by default, with Simplified Chinese and English overrides. The compact language menu applies immediately, persists in `localStorage`, and updates the document language. |
 
