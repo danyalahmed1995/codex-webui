@@ -40,7 +40,6 @@ import { useLanguage } from "@/components/i18n/LanguageProvider";
 export function Composer() {
   const { t } = useLanguage();
   const { prefs, config } = useConfig();
-  const { skills } = useSkills();
   const { run, abort, isRunning } = useExecStream();
   const { state, dispatch, dispatchEvent } = useActiveSession();
   // Keep unsent drafts scoped to the conversation (or new-session directory).
@@ -137,6 +136,8 @@ export function Composer() {
     if (!match) return null;
     return { filter: match[1] };
   }, [value]);
+
+  const { skills, isLoading: loadingSkills, error: skillsError } = useSkills(prefs?.cwd, !!skillTrigger && !running);
 
   const filteredSkills = useMemo(() => {
     if (!skillTrigger) return [];
@@ -412,6 +413,7 @@ export function Composer() {
           )}
 
           {/* skill 补全菜单（/skills @ 触发） */}
+          {!running && skillTrigger && (loadingSkills || skillsError) && <div className="absolute bottom-full left-0 right-0 mb-1 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--surface))] p-3 text-xs text-muted-foreground" role="status">{loadingSkills ? "Discovering skills…" : "Could not discover skills. Open Plugins & Skills to inspect the catalog."}</div>}
           {!running && skillOpen && filteredSkills.length > 0 && (
             <SkillMenu
               skills={filteredSkills}

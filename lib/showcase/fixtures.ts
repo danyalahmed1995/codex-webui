@@ -443,6 +443,16 @@ export function createShowcaseFetch(originalFetch: typeof fetch): typeof fetch {
     }
 
     if (url.pathname === "/api/config") return json(SHOWCASE_CONFIG);
+    if (url.pathname === "/api/catalog") return json({
+      cwd: "/workspace/example",
+      plugins: [
+        { id: "computer-use@example", name: "Computer Use (demo)", description: "Illustrative desktop-control capability", marketplace: "example", enabled: true, version: null, availability: "AVAILABLE" },
+        { id: "documents@example", name: "Documents (demo)", description: "Illustrative document capability", marketplace: "example", enabled: true, version: null, availability: "AVAILABLE" },
+      ],
+      skills: SHOWCASE_SKILLS.map(s => ({ ...s, enabled: true })),
+      servers: [{ name: "cua_repl", pluginId: null, runtimeStatus: null, authStatus: null, tools: ["js", "js_reset", "turn_ended"], discoveryFailed: false }],
+      errors: {}, fetchedAt: new Date().toISOString(),
+    });
     if (url.pathname === "/api/skills") return json({ skills: SHOWCASE_SKILLS });
     if (url.pathname === "/api/sessions") {
       const cwd = url.searchParams.get("cwd")?.toLowerCase();

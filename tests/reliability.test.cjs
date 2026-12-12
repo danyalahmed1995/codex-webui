@@ -577,3 +577,47 @@ test("live steering forwards uploaded files and native images, and retries canno
     fs.rmSync(dir,{recursive:true,force:true});
   }
 });
+
+test("native capability catalog maps only installed plugins, enabled skills and safe MCP metadata",()=>{
+  const {mapNativePlugins,mapNativeSkills,mapNativeMcp}=require("../lib/server/native-catalog.ts");
+  const plugins=mapNativePlugins({marketplaces:[{name:"bundled",plugins:[
+    {id:"computer-use@bundled",name:"computer-use",installed:true,enabled:true,interface:{displayName:"Computer Use",shortDescription:"Graphical control",logo:"/private/logo"},localVersion:"1",availability:"AVAILABLE",authToken:"secret"},
+    {id:"disabled@bundled",name:"Disabled",installed:true,enabled:false},
+    {id:"not-installed@bundled",installed:false,enabled:false},
+  ]}]});
+  assert.equal(plugins.length,2);
+  assert.deepEqual(plugins[0],{id:"computer-use@bundled",name:"Computer Use",description:"Graphical control",marketplace:"bundled",enabled:true,version:"1",availability:"AVAILABLE"});
+  const skills=mapNativeSkills({data:[{skills:[
+    {name:"docs:docs",pluginId:"docs@runtime",description:"Documents",enabled:true,scope:"user",path:"/private/path"},
+    {name:"repo-test",scope:"repo",enabled:false},
+    {name:"docs:docs",enabled:false},
+  ]}]});
+  assert.equal(skills.length,2);assert.equal(skills[0].enabled,true);
+  assert.equal(skills[0].plugin,"docs");assert.equal(skills[0].marketplace,"runtime");
+  assert.equal(skills[1].scope,"repo");assert.equal(skills[1].enabled,false);
+  assert.ok(!JSON.stringify(skills).includes("/private"));
+  const mcp=mapNativeMcp({data:[{name:"cua_repl",runtimeStatus:null,authStatus:"unsupported",tools:{js:{secret:"hidden"},js_reset:{}},httpUrl:"https://private.example",toolsError:null},{name:"broken",runtimeStatus:"failed",toolsError:"private error",tools:{}}]});
+  assert.deepEqual(mcp[0],{name:"cua_repl",pluginId:null,runtimeStatus:null,authStatus:"unsupported",tools:["js","js_reset"],discoveryFailed:false});
+  assert.equal(mcp[1].discoveryFailed,true);assert.equal(mcp[1].runtimeStatus,"failed");
+  assert.ok(!JSON.stringify(mcp).includes("private"));assert.ok(!JSON.stringify(mcp).includes("hidden"));
+  assert.deepEqual(mapNativePlugins(null),[]);assert.deepEqual(mapNativeSkills(null),[]);assert.deepEqual(mapNativeMcp(null),[]);
+});
+
+test("native discovery coalesces requests, caches results, refreshes explicitly and cleans up failures",async()=>{
+  const {cachedDiscovery,catalogDirectory}=require("../lib/server/native-catalog.ts");
+  const cache={entries:new Map(),pending:new Map()};let count=0,release;
+  const load=()=>{count++;return new Promise(resolve=>release=resolve)};
+  const first=cachedDiscovery(cache,"scope",false,load);
+  const duplicate=cachedDiscovery(cache,"scope",true,load);
+  await Promise.resolve();assert.equal(count,1);
+  release("fixture");
+  assert.equal(await first,"fixture");assert.equal(await duplicate,"fixture");
+  assert.equal(await cachedDiscovery(cache,"scope",false,()=>{throw Error("should not run")}),"fixture");
+  assert.equal(await cachedDiscovery(cache,"scope",true,async()=>"fresh"),"fresh");
+  await assert.rejects(cachedDiscovery(cache,"error",false,async()=>{throw Error("failure")}),/failure/);
+  assert.equal(cache.pending.size,0);
+  assert.equal(await cachedDiscovery(cache,"error",false,async()=>"retry"),"retry");
+  assert.equal(await catalogDirectory(os.tmpdir()),fs.realpathSync(os.tmpdir()));
+  await assert.rejects(catalogDirectory("relative"),e=>e.status===400);
+  await assert.rejects(catalogDirectory(path.join(os.tmpdir(),"missing-catalog-fixture-019fa17a")),e=>e.status===400);
+});

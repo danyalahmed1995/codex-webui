@@ -1,31 +1,19 @@
 "use client";
-
-/**
- * useSkills — SWR 拉取可用 skills 列表（GET /api/skills）。
- *
- * 用于 /skills @ 补全：Composer 输入 /skills @ 时弹出 skill 下拉菜单。
- * 列表相对稳定（仅在用户安装/卸载 skill 或插件后变化），使用较长 revalidate 间隔。
- */
-
 import useSWR from "swr";
-import type { SkillsResponse, SkillInfo } from "@/types/api";
+import type { SkillsResponse } from "@/types/api";
 
-const fetcher = (url: string) =>
-  fetch(url).then((r) => r.json()) as Promise<SkillsResponse>;
+const fetcher = async (url: string): Promise<SkillsResponse> => {
+  const response = await fetch(url);
+  const data = await response.json();
+  if (!response.ok || !Array.isArray(data.skills)) throw Error(data.error || "Skill discovery failed.");
+  return data;
+};
 
-export function useSkills() {
+/** No discovery on page load or for ordinary messages. */
+export function useSkills(cwd?: string, open = false) {
   const { data, error, isLoading } = useSWR<SkillsResponse>(
-    "/api/skills",
-    fetcher,
-    {
-      revalidateOnFocus: false,
-      dedupingInterval: 60_000, // 1 分钟内去重
-    },
+    open ? "/api/skills?cwd=" + encodeURIComponent(cwd ?? "") : null,
+    fetcher, { revalidateOnFocus: false, revalidateOnReconnect: false, shouldRetryOnError: false, dedupingInterval: 60_000 },
   );
-
-  return {
-    skills: (data?.skills ?? []) as SkillInfo[],
-    error,
-    isLoading,
-  };
+  return { skills: data?.skills ?? [], error, isLoading, discovery: data?.discovery };
 }

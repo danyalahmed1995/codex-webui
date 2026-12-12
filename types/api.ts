@@ -544,9 +544,26 @@ export interface SkillInfo {
   marketplace?: string;
   /** skill 目录名（文件系统名，用于显示标签） */
   dirName: string;
+  enabled?: boolean;
+  scope?: string;
+  pluginId?: string;
 }
 
 /** GET /api/skills 响应 */
 export interface SkillsResponse {
   skills: SkillInfo[];
+  discovery?: "native" | "filesystem";
+}
+
+export interface CatalogPlugin {
+  id: string; name: string; description: string; marketplace: string;
+  enabled: boolean; version: string | null; availability: string | null;
+}
+export interface CatalogMcpServer {
+  name: string; pluginId: string | null; runtimeStatus: string | null;
+  authStatus: string | null; tools: string[]; discoveryFailed: boolean;
+}
+export interface CatalogResponse {
+  cwd: string; plugins: CatalogPlugin[]; skills: SkillInfo[]; servers: CatalogMcpServer[];
+  errors: Partial<Record<"plugins" | "skills" | "mcp", string>>; fetchedAt: string;
 }

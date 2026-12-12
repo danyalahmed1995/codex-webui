@@ -187,6 +187,12 @@ protection globally.
 
 Model, reasoning effort, collaboration mode, sandbox, approval policy, and the working directory are saved per session to `localStorage` under `codex-webui-prefs-v3` and shared across all UI panels via SWR. The interface language is stored independently under `codex-webui-language` as `system`, `zh-CN`, or `en`.
 
+## Plugins and skills
+
+Open **Plugins & Skills** in the sidebar to inspect installed plugins, enabled or disabled skills, and MCP tool catalogs. Discovery uses the installed CLI's native `plugin/list`, `skills/list` and `mcpServerStatus/list` requests, scoped to the selected working directory. It runs only on demand, caches successful discovery briefly, and supports manual refresh. The composer skill picker also uses native discovery when typing `@`, with a filesystem fallback for older CLIs. The picker inserts the existing text reference syntax; this is not a native structured skill attachment.
+
+Computer Use is shown as a plugin and MCP capability, not as a fabricated skill. A discovered tool catalog or enabled plugin is not proof that desktop permissions or a live tool session work. Standalone inventory does not inspect the active turn's runtime connection. The catalog is read-only; it does not install, enable, authenticate, or execute plugins and does not expose credentials or tool schemas. The public showcase uses synthetic inventory.
+
 ## Files and clipboard images
 
 - Click the **+** in the composer, drop files onto the composer, or paste an image from the clipboard (Cmd+V / Ctrl+V). Preview and remove attachments before sending; ordinary text paste still works.

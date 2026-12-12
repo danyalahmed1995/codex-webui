@@ -7,6 +7,7 @@
  * 配置面板已移至 SessionView 底部（每会话独立 config）。
  */
 
+import { PluginCatalog } from "./PluginCatalog";
 import { SessionList } from "@/components/sessions/SessionList";
 import { AppearanceSettings } from "@/components/theme/AppearanceSettings";
 import { useActiveSession } from "@/stores/active-session";
@@ -42,6 +43,7 @@ export function Sidebar() {
         <SessionList />
       </div>
       <div className={`sidebar-footer ${collapsed ? "sidebar-footer-collapsed" : ""}`}>
+        <PluginCatalog />
         <AppearanceSettings />
       </div>
     </aside>
