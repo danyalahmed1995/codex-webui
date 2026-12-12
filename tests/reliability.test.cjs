@@ -336,3 +336,133 @@ test("Fast mode is opt-in, scoped to advertised model capabilities and validated
   assert.equal(validateExecRequest({...req,serviceTier:"default"}),null);
   assert.equal(validateExecRequest({...req,serviceTier:"fast"}),"invalid service tier");
 });
+
+test("paint-aligned delta buffering preserves ordering, flushes on item changes and discards cancelled work",()=>{
+  const {createDeltaBuffer}=require("../lib/ui/stream-deltas.ts");
+  const output=[];let next;
+  const buffer=createDeltaBuffer(delta=>output.push(delta),flush=>{next=flush;return ()=>{next=undefined}});
+  buffer.push({itemId:"a",delta:"One "});
+  buffer.push({itemId:"a",delta:"🙂"});
+  assert.equal(output.length,0);
+  next();
+  assert.deepEqual(output,[{itemId:"a",delta:"One 🙂"}]);
+  buffer.push({itemId:"a",delta:"two"});
+  buffer.push({itemId:"b",delta:"three"});
+  assert.deepEqual(output.at(-1),{itemId:"a",delta:"two"});
+  buffer.flush();
+  assert.deepEqual(output.at(-1),{itemId:"b",delta:"three"});
+  buffer.push({itemId:"b",delta:"cancelled"});
+  buffer.discard();
+  assert.equal(next,undefined);
+  buffer.flush();
+  assert.equal(output.length,3);
+});
+
+test("only the active assistant item owns a streaming cursor, and every terminal path clears it",()=>{
+  let s=reducer(initialState,{type:"START_EXECUTION",resumeSessionId:null});
+  s=ev(s,{type:"turn.started"});
+  s=ev(s,{type:"agent.delta",itemId:"one",delta:"Writing"});
+  assert.equal(s.streamingItemId,"one");
+  s=ev(s,{type:"usage.updated",snapshot:{}});
+  assert.equal(s.streamingItemId,"one");
+  s=ev(s,{type:"item.completed",item:{id:"one",type:"agent_message",text:"Writing complete."}});
+  assert.equal(s.streamingItemId,null);
+  s=ev(s,{type:"agent.delta",itemId:"two",delta:"Next"});
+  assert.equal(s.streamingItemId,"two");
+  for(const event of [{type:"turn.completed",usage:empty},{type:"turn.failed"},{type:"turn.aborted"},{type:"error",message:"failure"}]){
+    const ended=ev(s,event);
+    assert.equal(ended.streamingItemId,null);
+    assert.equal(ev(ended,{type:"agent.delta",itemId:"two",delta:"late"}),ended);
+  }
+  assert.equal(reducer(s,{type:"ABORT"}).streamingItemId,null);
+  assert.equal(reducer(s,{type:"START_REPLAY"}).streamingItemId,null);
+  assert.equal(reducer(s,{type:"RESET"}).streamingItemId,null);
+  const replay=reducer(initialState,{type:"START_REPLAY"});
+  assert.equal(ev(replay,{type:"agent.delta",itemId:"fixture",delta:"Not live"}),replay);
+});
+
+test("long live Markdown fragments preserve every character and do not split open fences or dependent definitions",()=>{
+  const {splitStreamingMarkdown}=require("../lib/ui/stream-markdown.ts");
+  const paragraph="A stable paragraph. ".repeat(12)+"\n\n";
+  const code="\x60\x60\x60ts\n"+("const x = 1;\n\n".repeat(40))+"\x60\x60\x60\n\n";
+  const text=paragraph+"## Next\n\n"+code+"## Following\n\n"+paragraph+"Last line.";
+  const result=splitStreamingMarkdown(text,80);
+  assert.ok(result.settled.length>=2);
+  assert.equal([...result.settled,result.tail].join(""),text);
+  for(const block of result.settled) assert.equal((block.match(/^\x60\x60\x60/gm)||[]).length%2,0);
+  const open=paragraph+"\x60\x60\x60ts\n"+("inside fence\n\n".repeat(30));
+  const partial=splitStreamingMarkdown(open,80);
+  assert.equal([...partial.settled,partial.tail].join(""),open);
+  assert.ok(partial.tail.includes("\x60\x60\x60ts"));
+  const ref=text+"\n\n[fixture]: https://example.com\n";
+  assert.deepEqual(splitStreamingMarkdown(ref,80),{settled:[],tail:ref});
+  const list=paragraph+"- first\n\n  indented continuation\n\n- second\n\n";
+  assert.equal([...splitStreamingMarkdown(list,80).settled,splitStreamingMarkdown(list,80).tail].join(""),list);
+  const math=paragraph+"$$\n"+("a+b\n\n".repeat(80))+"$$\n\n## After math\n";
+  const mathResult=splitStreamingMarkdown(math,80);
+  for(const block of mathResult.settled) assert.equal((block.match(/^\$\$/gm)||[]).length%2,0);
+});
+
+test("inline streaming caret preserves formatted text, graphemes and code newlines",()=>{
+  const {rehypeStreamingTail}=require("../lib/ui/stream-markdown.ts");
+  const text=value=>({type:"text",value});
+  const el=(tagName,children,properties={})=>({type:"element",tagName,properties,children});
+  const tree={type:"root",children:[el("p",[text("Earlier text")]),el("ul",[el("li",[el("strong",[text("Finished 👩‍💻\n")])])])]};
+  const strong=tree.children[1].children[0].children[0];
+  rehypeStreamingTail({revealChars:1,revision:5})(tree);
+  assert.equal(strong.children[0].value,"Finished ");
+  assert.equal(strong.children[1].children[0].value,"👩‍💻");
+  assert.deepEqual(strong.children[2].properties.className,["stream-caret"]);
+  assert.equal(strong.children[2].properties.ariaHidden,"true");
+  assert.equal(strong.children[3].value,"\n");
+  const code=el("code",[text("const n = 1;\n")]);
+  rehypeStreamingTail({revealChars:0,revision:1})({type:"root",children:[el("pre",[code])]});
+  assert.equal(code.children[0].value,"const n = 1;");
+  assert.deepEqual(code.children[1].properties.className,["stream-caret"]);
+  assert.equal(code.children[2].value,"\n");
+  const math=el("span",[el("math",[text("hidden math")])],{className:["katex"]});
+  const p=el("p",[math]);
+  rehypeStreamingTail({revealChars:2,revision:2})({type:"root",children:[p]});
+  assert.equal(p.children[0],math);
+  assert.deepEqual(p.children[1].properties.className,["stream-caret"]);
+});
+
+test("partial memory metadata is not flashed into live assistant display",()=>{
+  const {formatAgentDisplay}=require("../lib/ui/agent-display.ts");
+  assert.equal(formatAgentDisplay("Visible text\n<oai-mem-citation>incomplete metadata"),"Visible text");
+});
+
+test("isolated live text notifies only the active item and keeps the canonical reducer in sync at boundaries",()=>{
+  const {createLiveAssistantStore,createLiveTextChannel}=require("../lib/ui/live-assistant-text.ts");
+  const store=createLiveAssistantStore();
+  const commits=[]; let activeNotices=0; let otherNotices=0;
+  const unsub=store.subscribe("a",()=>activeNotices++);
+  const unsubOther=store.subscribe("unrelated",()=>otherNotices++);
+  const channel=createLiveTextChannel(delta=>commits.push(delta),(id,text)=>store.publish(id,text));
+  channel.append({itemId:"a",delta:"first"});
+  channel.append({itemId:"a",delta:" second"});
+  channel.append({itemId:"a",delta:" third"});
+  assert.equal(activeNotices,3);
+  assert.equal(otherNotices,0);
+  assert.equal(store.read("a"),"first second third");
+  assert.deepEqual(commits,[{itemId:"a",delta:"first"}]);
+  channel.append({itemId:"b",delta:"new"});
+  assert.deepEqual(commits,[{itemId:"a",delta:"first"},{itemId:"a",delta:" second third"},{itemId:"b",delta:"new"}]);
+  channel.append({itemId:"b",delta:" partial"});
+  channel.complete("b","canonical final");
+  channel.finish();
+  assert.equal(store.read("b"),"canonical final");
+  assert.equal(commits.length,3);
+  channel.append({itemId:"c",delta:"start"});
+  channel.append({itemId:"c",delta:" preserved on interruption"});
+  channel.finish();
+  assert.deepEqual(commits.at(-1),{itemId:"c",delta:" preserved on interruption"});
+  channel.append({itemId:"d",delta:"first"});
+  channel.append({itemId:"d",delta:" stale"});
+  channel.discard();
+  channel.finish();
+  assert.deepEqual(commits.at(-1),{itemId:"d",delta:"first"});
+  unsub();unsubOther();
+  store.clear();
+  assert.equal(store.read("a"),undefined);
+});

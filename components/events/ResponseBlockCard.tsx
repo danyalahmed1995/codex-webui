@@ -23,12 +23,12 @@
  * - 无 turnMeta（兜底）：显示「思考过程/执行动作」，内部状态控制
  */
 
-import { useState, useCallback } from "react";
+import { memo, useState, useCallback } from "react";
 import type { FileChangeItem, ResponseItem, Usage } from "@/types/api";
 import { Brain, ChevronRight, Wrench, Copy, Check, Loader2 } from "lucide-react";
 import { EventCard } from "./EventCard";
-import { formatAgentDisplay } from "@/lib/ui/agent-display";
-import { Markdown } from "./Markdown";
+import { liveAssistantText } from "@/lib/ui/live-assistant-text";
+import { Markdown, StreamingMarkdown } from "./Markdown";
 import { formatItemTime, formatDuration, formatTokens } from "@/lib/utils/format";
 import { useLanguage } from "@/components/i18n/LanguageProvider";
 import { useToast } from "@/stores/toast";
@@ -62,10 +62,11 @@ interface Props {
   /** completed turn 的展开状态（受控）；undefined 表示用内部状态 */
   expanded?: boolean;
   /** completed turn 的折叠/展开回调 */
-  onToggleExpand?: () => void;
+  onToggleExpand?: (turnId: string) => void;
+  streamingItemId?: string;
 }
 
-export function ResponseBlockCard({
+function ResponseBlockCardImpl({
   processItems,
   finalMessage,
   onOpenDiff,
@@ -73,6 +74,7 @@ export function ResponseBlockCard({
   turnMeta,
   expanded,
   onToggleExpand,
+  streamingItemId,
 }: Props) {
   // 兜底内部状态（无 turnMeta 时使用，默认折叠）
   const [internalExpanded, setInternalExpanded] = useState(false);
@@ -82,7 +84,9 @@ export function ResponseBlockCard({
 
   const copy = useCallback(() => {
     const text =
-      finalMessage && finalMessage.type === "agent_message" ? finalMessage.text : "";
+      finalMessage && finalMessage.type === "agent_message"
+        ? (streamingItemId === finalMessage.id ? liveAssistantText.read(finalMessage.id) ?? finalMessage.text : finalMessage.text)
+        : "";
     navigator.clipboard.writeText(text).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 1200);
@@ -90,7 +94,7 @@ export function ResponseBlockCard({
     }).catch(() => {
       toast({ title: "复制失败", description: "请手动选择文本复制", type: "error", duration: 3000 });
     });
-  }, [finalMessage, toast]);
+  }, [finalMessage, streamingItemId, toast]);
 
   // 分离中间过程：中间 agent_message / reasoning / 动作
   const intermediateMessages = processItems.filter((i) => i.type === "agent_message");
@@ -161,7 +165,7 @@ export function ResponseBlockCard({
       : true;
 
   const handleToggle = isCompletedTurn
-    ? onToggleExpand
+    ? () => { if (turnMeta) onToggleExpand?.(turnMeta.id); }
     : isRunningTurn
       ? undefined
       : () => setInternalExpanded((v) => !v);
@@ -296,7 +300,7 @@ export function ResponseBlockCard({
                 {hasIntermediateMessages && (
                   <div className="space-y-1.5">
                     {intermediateMessages.map((item) => (
-                      <Markdown key={item.id}>{formatAgentDisplay(item.text)}</Markdown>
+                      <StreamingMarkdown key={item.id} itemId={item.id} text={item.text} active={streamingItemId === item.id}/>
                     ))}
                   </div>
                 )}
@@ -330,7 +334,7 @@ export function ResponseBlockCard({
         )}
 
         {/* 最终输出（始终展开） */}
-        {hasFinalMessage && <Markdown>{formatAgentDisplay(finalText)}</Markdown>}
+        {hasFinalMessage && <StreamingMarkdown itemId={finalMessage!.id} text={finalText} active={streamingItemId === finalMessage?.id}/>}
       </div>
 
       {/* 复制按钮（仅在有最终输出时显示） */}
@@ -367,3 +371,14 @@ function summarizeActions(actions: ResponseItem[], locale: string): string {
   if (counts.plan_update) parts.push(`${counts.plan_update} ${locale === "en" ? "plans" : "计划"}`);
   return parts.join(" · ");
 }
+
+
+export const ResponseBlockCard = memo(ResponseBlockCardImpl, (a, b) => {
+  const x = a.turnMeta, y = b.turnMeta;
+  return a.finalMessage === b.finalMessage && a.timestamp === b.timestamp &&
+    a.expanded === b.expanded && a.onToggleExpand === b.onToggleExpand &&
+    a.onOpenDiff === b.onOpenDiff && a.streamingItemId === b.streamingItemId &&
+    x?.id === y?.id && x?.status === y?.status && x?.durationMs === y?.durationMs && x?.usage === y?.usage &&
+    a.processItems.length === b.processItems.length &&
+    a.processItems.every((item, index) => item === b.processItems[index]);
+});

@@ -21,6 +21,7 @@ export const initialState: ActiveSessionState = {
   status: "idle",
   liveControl: null,
   liveServiceTier: null,
+  streamingItemId: null,
   threadId: null,
   sessionMeta: null,
   timeline: [],
@@ -70,6 +71,7 @@ export function reducer(state: ActiveSessionState, action: Action): ActiveSessio
       return {
         ...state,
         isReplayLoading: false,
+        streamingItemId: null,
         status: state.status === "running" ? "completed" : state.status,
         // 历史 rollout 偶尔缺少 turn.completed；回放已结束就不能继续显示为实时运行中。
         timeline: state.timeline.map((entry) =>
@@ -86,6 +88,7 @@ export function reducer(state: ActiveSessionState, action: Action): ActiveSessio
           status: "running",
           liveControl: null,
           liveServiceTier: null,
+          streamingItemId: null,
           error: null,
           isReplay: false,
           isReplayLoading: false,
@@ -161,6 +164,7 @@ function handleEvent(state: ActiveSessionState, event: SseEvent): ActiveSessionS
     case "turn.started":
       return {
         ...state,
+        streamingItemId: null,
         status: "running",
         timeline: [
           ...state.timeline,
@@ -178,17 +182,21 @@ function handleEvent(state: ActiveSessionState, event: SseEvent): ActiveSessionS
         ? { ...entry, item: { ...entry.item, resolution: event.resolution, receipt: event.resolution === "answered" ? event.receipt : undefined } } : entry) };
 
     case "agent.delta": {
+      if (state.isReplay || state.status !== "running" || !event.delta) return state;
       const index = state.timeline.findIndex(entry => entry.kind === "item" && entry.item.id === event.itemId && entry.item.type === "agent_message");
       const entry = state.timeline[index];
       if (entry?.kind === "item" && entry.item.type === "agent_message") {
         const timeline = [...state.timeline];
         timeline[index] = { ...entry, item: { ...entry.item, text: entry.item.text + event.delta } };
-        return { ...state, timeline };
+        return { ...state, timeline, streamingItemId: event.itemId };
       }
-      return handleEvent(state, { type: "item.updated", item: { id: event.itemId, type: "agent_message", text: event.delta } });
+      return { ...handleEvent(state, { type: "item.updated", item: { id: event.itemId, type: "agent_message", text: event.delta } }), streamingItemId: event.itemId };
     }
     case "item.updated":
     case "item.completed": {
+      if (event.type === "item.completed" && state.streamingItemId === event.item.id) {
+        state = { ...state, streamingItemId: null };
+      }
       const completedEntry = {
         kind: "item" as const,
         id: event.item.id,
@@ -254,6 +262,7 @@ function handleEvent(state: ActiveSessionState, event: SseEvent): ActiveSessionS
           ? state.contextTokens
           : event.usage.input_tokens,
         status: "completed",
+        streamingItemId: null,
       };
     }
 
@@ -279,6 +288,7 @@ function handleEvent(state: ActiveSessionState, event: SseEvent): ActiveSessionS
         timeline,
         error: msg,
         status: "failed",
+        streamingItemId: null,
       };
     }
 
@@ -330,7 +340,7 @@ function finishInterrupted(state: ActiveSessionState, status: "failed" | "aborte
     ? { ...entry, status }
     : entry.kind === "item" && entry.pendingUserMessage ? { ...entry, pendingUserMessage: undefined }
     : entry.kind === "item" && entry.item.type === "command_execution" && entry.item.status === "in_progress" ? { ...entry, item: { ...entry.item, status: "completed" as const } } : entry);
-  return { ...state, timeline, isReplayLoading: false, status: status === "failed" || active ? status : state.status };
+  return { ...state, timeline, streamingItemId: null, isReplayLoading: false, status: status === "failed" || active ? status : state.status };
 }
 
 function handleEventBatch(state: ActiveSessionState, events: SseEvent[]): ActiveSessionState {

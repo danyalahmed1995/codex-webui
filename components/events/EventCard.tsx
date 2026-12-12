@@ -4,6 +4,7 @@
  * EventCard — 按 item.type 分发到对应卡片组件。
  */
 
+import { memo } from "react";
 import type { FileChangeItem, ResponseItem } from "@/types/api";
 import { AgentMessageCard } from "./AgentMessageCard";
 import { ReasoningCard } from "./ReasoningCard";
@@ -25,7 +26,7 @@ interface EventCardProps {
   showHeader?: boolean;
 }
 
-export function EventCard({ item, onOpenDiff, timestamp, showHeader }: EventCardProps) {
+function EventCardImpl({ item, onOpenDiff, timestamp, showHeader }: EventCardProps) {
   switch (item.type) {
     case "agent_message":
       return <AgentMessageCard item={item} timestamp={timestamp} showHeader={showHeader} />;
@@ -51,3 +52,5 @@ export function EventCard({ item, onOpenDiff, timestamp, showHeader }: EventCard
       return null;
   }
 }
+
+export const EventCard = memo(EventCardImpl);

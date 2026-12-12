@@ -4,6 +4,8 @@ import { createCompletionNotifier, notifyTaskCompletion } from "@/lib/ui/desktop
 import { useShowcaseMode } from "@/components/showcase/showcase-context";
 import { useLanguage } from "@/components/i18n/LanguageProvider";
 import { useCallback } from "react";
+import { createLiveTextChannel, liveAssistantText } from "@/lib/ui/live-assistant-text";
+import { createDeltaBuffer, createTextFrameScheduler } from "@/lib/ui/stream-deltas";
 import { useSWRConfig } from "swr";
 import type { ExecRequest } from "@/types/api";
 import { useActiveSession } from "@/stores/active-session";
@@ -30,14 +32,14 @@ export function useExecStream() {
     });
     let receivedUsage = false;
     let startedThread = false;
-    let delta: { itemId: string; delta: string } | null = null;
-    let deltaTimer: ReturnType<typeof setTimeout> | undefined;
-    const flushDelta = () => {
-      if (deltaTimer) clearTimeout(deltaTimer);
-      deltaTimer = undefined;
-      if (delta && canDispatchStream(controller)) dispatchEvent({ type: "agent.delta", ...delta });
-      delta = null;
-    };
+    liveAssistantText.clear();
+    const textChannel = createLiveTextChannel(
+      delta => { if (isActiveStream(controller)) dispatchEvent({ type: "agent.delta", ...delta }); },
+      (id, text) => { if (canDispatchStream(controller)) liveAssistantText.publish(id, text); },
+    );
+    const deltas = createDeltaBuffer(delta => {
+      if (canDispatchStream(controller)) textChannel.append(delta);
+    }, createTextFrameScheduler());
     dispatch({ type: "START_EXECUTION", resumeSessionId: req.resumeSessionId ?? null });
     dispatch({
       type: "ADD_PENDING_USER_MESSAGE",
@@ -58,12 +60,15 @@ export function useExecStream() {
       await consumeSseStream(response, event => {
         if (!canDispatchStream(controller)) return;
         if (event.type === "agent.delta") {
-          if (delta && delta.itemId !== event.itemId) flushDelta();
-          delta = { itemId: event.itemId, delta: (delta?.delta ?? "") + event.delta };
-          if (!deltaTimer) deltaTimer = setTimeout(flushDelta, 100);
+          deltas.push(event);
           return;
         }
-        flushDelta();
+        // Usage telemetry does not require interrupting the current text frame.
+        if (event.type !== "usage.updated" && event.type !== "rate_limits.updated") deltas.flush();
+        if (event.type === "item.completed") {
+          textChannel.complete(event.item.id, event.item.type === "agent_message" ? event.item.text : undefined);
+        }
+        if (event.type === "turn.started") textChannel.finish();
         if (event.type === "thread.started") {
           startedThread = true;
           streamedSessionId = event.thread_id;
@@ -71,13 +76,15 @@ export function useExecStream() {
         }
         if (event.type === "usage.updated" && event.snapshot.totalUsage) receivedUsage = true;
         if (event.type === "turn.completed" || event.type === "turn.failed" || event.type === "turn.aborted" || (event.type === "error" && event.severity !== "warning")) {
+          textChannel.finish();
           terminal = true;
         }
         dispatchEvent(event);
         onCompletion(event);
       }, controller.signal);
-      flushDelta();
+      deltas.flush();
       if (!canDispatchStream(controller)) return;
+      textChannel.finish();
       if (!terminal) {
         dispatchEvent({ type: "error", message: "Codex disconnected before completing the turn. Reopen the conversation to recover saved progress." });
       }
@@ -93,14 +100,18 @@ export function useExecStream() {
       }
     } catch (error) {
       if (canDispatchStream(controller)) {
+        deltas.flush();
+        textChannel.finish();
         dispatchEvent({ type: "error", message: error instanceof Error ? error.message : String(error) });
       }
     } finally {
-      flushDelta();
+      if (canDispatchStream(controller)) deltas.flush();
+      else deltas.discard();
       if (isActiveStream(controller)) {
+        textChannel.finish();
         if (controller.signal.aborted && !terminal) dispatch({ type: "ABORT" });
         releaseActiveStream(controller);
-      }
+      } else textChannel.discard();
       if (startedThread && !req.ephemeral) {
         void mutate(key => typeof key === "string" && key.startsWith("/api/sessions?"));
       }

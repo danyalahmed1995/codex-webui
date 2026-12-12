@@ -196,6 +196,11 @@ Model, reasoning effort, collaboration mode, sandbox, approval policy, and the w
 
 ## Reliability and performance
 
+- Live assistant text is delivered in adaptive paint-aligned batches, with a deadline for background tabs. Only the active response subscribes to streaming text, avoiding whole-workspace renders. Only the changing Markdown tail is reparsed during long responses; syntax highlighting is deferred until the message completes. The complete message is rendered by the standard Markdown renderer when the item finishes.
+- The active text caret sits beside the last rendered content, rather than in a separate bottom row. New text uses a small opacity-only reveal. The existing animation setting and reduced-motion preference disable these effects.
+- The virtualized conversation follows the live edge while you remain at the bottom, without pulling you away from older messages when you scroll up.
+
+
 - Active executions are protected by a confirmation before conversation navigation, and the browser warns before reloading or closing the tab. This does not make jobs independent of the browser.
 - The composer retains unsent drafts when switching conversations within the same page; drafts are not persisted across browser reloads.
 - History replay must finish before sending a new prompt. The session index caches unchanged rollout metadata, tolerates damaged/duplicate files, and offers incremental loading in the sidebar.

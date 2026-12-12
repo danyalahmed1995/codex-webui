@@ -82,6 +82,8 @@ export interface ActiveSessionState {
   status: SessionStatus;
   liveControl: LiveTurnControl | null;
   liveServiceTier: string | null;
+  /** ID of the assistant item currently receiving live text, not a turn-wide cursor. */
+  streamingItemId: string | null;
   threadId: string | null;
   sessionMeta: SessionMeta | null;
   timeline: TimelineEntry[];

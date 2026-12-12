@@ -19,12 +19,15 @@
  * - katex 与 hljs 样式在 globals.css 中导入
  */
 
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import rehypeHighlight from "rehype-highlight";
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { liveAssistantText } from "@/lib/ui/live-assistant-text";
+import { formatAgentDisplay } from "@/lib/ui/agent-display";
+import { rehypeStreamingTail, splitStreamingMarkdown } from "@/lib/ui/stream-markdown";
 import { ImageOff } from "lucide-react";
 import { mapMarkdownImageSource } from "@/lib/codex/markdown-image";
 import { useLanguage } from "@/components/i18n/LanguageProvider";
@@ -33,6 +36,8 @@ interface MarkdownProps {
   /** 允许 undefined/null/空字符串，组件内部做容错（exec 流可能透传缺失 text 的 item） */
   children?: string | null;
   className?: string;
+  streaming?: boolean;
+  lightweight?: boolean;
 }
 
 /**
@@ -98,18 +103,21 @@ function detectCodeLanguage(code: string): string | null {
   return null;
 }
 
-function preprocessLatex(text: string | null | undefined): string {
+function preprocessLatex(text: string | null | undefined, streaming = false): string {
   // 容错：exec 流或 rollout 可能传入 undefined/null
   if (!text || typeof text !== "string") return "";
 
   // 先按代码块分割，只处理非代码部分
-  const codeBlockRegex = /(```[\s\S]*?```|~~~[\s\S]*?~~~)/g;
+  const codeBlockRegex = streaming
+    ? /(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$))/g
+    : /(```[\s\S]*?```|~~~[\s\S]*?~~~)/g;
   const parts = text.split(codeBlockRegex);
 
   return parts
     .map((part, idx) => {
       // 偶数索引为非代码部分，奇数索引为代码块
       if (idx % 2 === 1) {
+        if (streaming) return part;
         // 代码块语言处理：
         // 1. 提取围栏标记与语言
         const fenceMatch = part.match(/^(```|~~~)(\w*)/);
@@ -158,13 +166,27 @@ function preprocessLatex(text: string | null | undefined): string {
     .join("");
 }
 
-function MarkdownImpl({ children, className }: MarkdownProps) {
-  // 预处理 LaTeX 分隔符（memoized，避免每次渲染都做正则替换）
-  // 注意：useMemo 必须在条件返回之前调用（Rules of Hooks）
-  const processed = useMemo(() => preprocessLatex(children), [children]);
+const markdownComponents: Components = {
+  img: ({ src, alt }) => <MarkdownImage source={src} alt={alt} />,
+};
+const streamingComponents: Components = {
+  ...markdownComponents,
+  span: ({ node: _node, children, ...props }) => {
+    const revision = (props as Record<string, unknown>)["data-stream-revision"];
+    return <span {...props} key={typeof revision === "number" || typeof revision === "string" ? revision : undefined}>{children}</span>;
+  },
+};
 
-  // 容错：空内容直接返回 null，避免渲染空 prose 容器
-  if (!processed) return null;
+function MarkdownImpl({ children, className, streaming = false, lightweight = false }: MarkdownProps) {
+  const processed = useMemo(() => preprocessLatex(children, streaming || lightweight), [children, streaming, lightweight]);
+  const previous = useRef("");
+  const revealChars = processed.startsWith(previous.current) ? Math.max(0, processed.length - previous.current.length) : 0;
+  useLayoutEffect(() => { previous.current = processed; }, [processed]);
+  const plugins = useMemo<NonNullable<Options["rehypePlugins"]>>(() => streaming
+    ? [rehypeKatex, [rehypeStreamingTail, { revealChars, revision: processed.length }]]
+    : lightweight ? [rehypeKatex] : [[rehypeHighlight, { detect: true, ignoreMissing: true }], rehypeKatex],
+  [streaming, lightweight, revealChars, processed.length]);
+  if (!processed && !streaming) return null;
   return (
     <div
       className={`prose prose-base min-w-0 max-w-none overflow-hidden [overflow-wrap:anywhere] text-foreground/90
@@ -182,10 +204,8 @@ function MarkdownImpl({ children, className }: MarkdownProps) {
     >
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath]}
-        rehypePlugins={[[rehypeHighlight, { detect: true, ignoreMissing: true }], rehypeKatex]}
-        components={{
-          img: ({ src, alt }) => <MarkdownImage source={src} alt={alt} />,
-        }}
+        rehypePlugins={plugins}
+        components={streaming ? streamingComponents : markdownComponents}
       >
         {processed}
       </ReactMarkdown>
@@ -226,3 +246,19 @@ function MarkdownImage({ source, alt }: { source?: string | Blob; alt?: string }
 }
 
 export const Markdown = memo(MarkdownImpl);
+
+/** Static chunks are memoized; only the unfinished tail is reparsed during
+ * a long response. Completed messages use the original full Markdown path. */
+export const StreamingMarkdown = memo(function StreamingMarkdown({ text, active, itemId }: { text: string; active: boolean; itemId: string }) {
+  const subscribe = useCallback((notify: () => void) => active ? liveAssistantText.subscribe(itemId, notify) : () => {}, [active, itemId]);
+  const snapshot = useCallback(() => active ? liveAssistantText.read(itemId) : undefined, [active, itemId]);
+  const liveText = useSyncExternalStore(subscribe, snapshot, () => undefined);
+  const display = useMemo(() => formatAgentDisplay(liveText ?? text), [liveText, text]);
+  const fragments = useMemo(() => active ? splitStreamingMarkdown(display) : { settled: [], tail: display }, [display, active]);
+  return (
+    <div className="streaming-markdown" data-streaming-message={active ? "true" : undefined}>
+      {fragments.settled.map((fragment, index) => <Markdown key={index} className="stream-fragment" lightweight>{fragment}</Markdown>)}
+      <Markdown key={fragments.settled.length} className="stream-fragment" streaming={active}>{fragments.tail}</Markdown>
+    </div>
+  );
+});
