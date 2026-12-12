@@ -7,7 +7,8 @@ import { useCallback } from "react";
 import { createLiveTextChannel, liveAssistantText } from "@/lib/ui/live-assistant-text";
 import { createDeltaBuffer, createTextFrameScheduler } from "@/lib/ui/stream-deltas";
 import { useSWRConfig } from "swr";
-import type { ExecRequest } from "@/types/api";
+import { displayAttachments } from "@/lib/ui/attachments";
+import type { ExecRequest, AttachmentRef } from "@/types/api";
 import { useActiveSession } from "@/stores/active-session";
 import { consumeSseStream } from "./sse-client";
 import { abortActiveStream, claimActiveStream, canDispatchStream, isActiveStream, isLiveStreamActive, releaseActiveStream, setStreamKind } from "./stream-controller";
@@ -20,7 +21,7 @@ export function useExecStream() {
   const showcase = useShowcaseMode();
   const { t } = useLanguage();
 
-  const run = useCallback(async (req: ExecRequest) => {
+  const run = useCallback(async (req: ExecRequest, attachments: readonly AttachmentRef[] = []) => {
     // Protect double-clicks and multiple composer entry points before React rerenders.
     if (isLiveStreamActive() || state.isReplayLoading) return;
     const controller = new AbortController();
@@ -43,7 +44,7 @@ export function useExecStream() {
     dispatch({ type: "START_EXECUTION", resumeSessionId: req.resumeSessionId ?? null });
     dispatch({
       type: "ADD_PENDING_USER_MESSAGE",
-      item: { id: `pending-user-${Date.now()}-${pendingUserMessageCounter++}`, type: "user_message", text: req.prompt },
+      item: { id: `pending-user-${Date.now()}-${pendingUserMessageCounter++}`, type: "user_message", text: req.prompt, ...displayAttachments(attachments) },
       timestamp: new Date().toISOString(),
     });
     try {

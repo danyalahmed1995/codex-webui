@@ -3,6 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import type { ExecRequest, Usage } from "@/types/api";
+import { AttachmentError, resolveAttachments, buildAttachmentInput } from "@/lib/server/attachments";
 import { createSseResponse } from "@/lib/server/sse";
 import { registerLiveTurn, clearLiveTurn } from "@/lib/codex/live-turns";
 import { getConfigResponse } from "@/lib/server/config";
@@ -45,6 +46,9 @@ export async function POST(request: NextRequest): Promise<Response> {
   const validationError = validateExecRequest(body);
   if (validationError) return Response.json({ error: validationError }, { status: 400 });
   const req = body as ExecRequest;
+  let input;
+  try { input = buildAttachmentInput(req.prompt, await resolveAttachments(req.attachmentIds)); }
+  catch (error) { return Response.json({ error: error instanceof Error ? error.message : "Invalid attachment" }, { status: error instanceof AttachmentError ? error.status : 500 }); }
   const catalog = getConfigResponse();
   const model = catalog.models.find(m => m.value === (req.model ?? catalog.defaults.model));
   if (req.serviceTier === "priority" && !priorityTier(model)) {
@@ -98,7 +102,7 @@ export async function POST(request: NextRequest): Promise<Response> {
       const activeModel = readString(result, "model") ?? req.model ?? "";
       const turnResult = await connection.request("turn/start", {
         threadId,
-        input: [{ type: "text", text: req.prompt, text_elements: [] }],
+        input,
         cwd: req.cwd,
         model: req.model || null,
         effort: req.effort || null,

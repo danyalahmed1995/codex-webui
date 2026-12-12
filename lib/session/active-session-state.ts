@@ -110,7 +110,7 @@ export function reducer(state: ActiveSessionState, action: Action): ActiveSessio
       if (state.timeline.some(e => e.kind === "item" && e.item.type === "user_message" && e.item.clientId === action.messageId)) return state;
       return { ...state, timeline: [...state.timeline, {
         kind: "item", id: action.messageId,
-        item: { id: action.messageId, type: "user_message", clientId: action.messageId, text: action.text },
+        item: { id: action.messageId, type: "user_message", clientId: action.messageId, text: action.text, images: action.images, attachments: action.attachments },
         timestamp: action.timestamp,
       }] };
 

@@ -17,11 +17,15 @@
 import { useState, useCallback, useRef, useEffect, useMemo } from "react";
 import { confirmSessionNavigation, isLiveStreamActive } from "@/hooks/stream-controller";
 import { useExecStream } from "@/hooks/useExecStream";
+import { useAttachmentDrafts } from "@/hooks/useAttachmentDrafts";
+import { AttachmentPreview } from "./AttachmentPreview";
+import { displayAttachments } from "@/lib/ui/attachments";
+import { useShowcaseMode } from "@/components/showcase/showcase-context";
 import { useConfig } from "@/hooks/useConfig";
 import { useSkills } from "@/hooks/useSkills";
 import { buildInputReceipt, pendingUserInputs, sendUserInput, sendFollowup } from "@/lib/ui/user-input";
 import { useActiveSession } from "@/stores/active-session";
-import { ArrowUp, Square, CornerDownLeft, History, Sparkles, Loader2, MessageSquarePlus } from "lucide-react";
+import { ArrowUp, Square, CornerDownLeft, History, Sparkles, Loader2, MessageSquarePlus, Plus } from "lucide-react";
 import { SlashCommandMenu } from "./SlashCommandMenu";
 import { SkillMenu } from "./SkillMenu";
 import { ConfigPanel } from "@/components/config/ConfigPanel";
@@ -30,7 +34,7 @@ import {
   type SlashCommand,
 } from "@/lib/codex/slash-commands";
 import { selectedServiceTier } from "@/lib/codex/service-tier";
-import type { SkillInfo } from "@/types/api";
+import type { SkillInfo, SteerRequest } from "@/types/api";
 import { useLanguage } from "@/components/i18n/LanguageProvider";
 
 export function Composer() {
@@ -41,6 +45,11 @@ export function Composer() {
   const { state, dispatch, dispatchEvent } = useActiveSession();
   // Keep unsent drafts scoped to the conversation (or new-session directory).
   const draftKey = state.resumeSessionId || `new:${prefs?.cwd ?? ""}`;
+  const showcase = useShowcaseMode();
+  const attachmentDraft = useAttachmentDrafts(draftKey);
+  const { files, add, remove, clearSent, migrate, prepare } = attachmentDraft;
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [draggingFiles, setDraggingFiles] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const value = drafts[draftKey] ?? "";
   const setValue = useCallback((text: string) => {
@@ -53,12 +62,13 @@ export function Composer() {
     previousDraftKey.current = draftKey;
     // A new thread gets its ID after launch. Keep a follow-up typed during startup.
     if (previous !== draftKey && previous.startsWith("new:") && state.status === "running" && !state.isReplay && state.threadId === state.resumeSessionId) {
+      migrate(previous, draftKey);
       setDrafts(old => {
         if (!old[previous]) return old;
         return { ...old, [draftKey]: old[draftKey] ?? old[previous], [previous]: "" };
       });
     }
-  }, [draftKey, state.status, state.isReplay, state.threadId, state.resumeSessionId]);
+  }, [draftKey, state.status, state.isReplay, state.threadId, state.resumeSessionId, migrate]);
 
   // slash 命令菜单状态
   const [slashOpen, setSlashOpen] = useState(false);
@@ -80,7 +90,17 @@ export function Composer() {
   const [sendingAnswer, setSendingAnswer] = useState(false);
   const [answerError, setAnswerError] = useState<string | null>(null);
   const answerLock = useRef(false);
-  const retryMessage = useRef<{ controlId: string; text: string; messageId: string } | null>(null);
+  const retryMessage = useRef<SteerRequest | null>(null);
+  const canAttach = !showcase && !disabled && !state.isReplayLoading && !pending.length && !sendingAnswer;
+  const latestDraft = useRef({ draftKey, controlId: control?.id, running, pending: pending.length, cwd: prefs?.cwd });
+  latestDraft.current = { draftKey, controlId: control?.id, running, pending: pending.length, cwd: prefs?.cwd };
+  const addFiles = (incoming: File[]) => {
+    if (!incoming.length) return;
+    if (!canAttach || answerLock.current) { setAnswerError(t("attachments.notAvailable")); return; }
+    const error = add(incoming);
+    setAnswerError(error || null);
+    textareaRef.current?.focus();
+  };
   const scopeId = control?.id ?? resumeId;
   const latestScope = useRef(scopeId);
   latestScope.current = scopeId;
@@ -203,60 +223,69 @@ export function Composer() {
     [value, setValue],
   );
 
-  const send = useCallback(() => {
+  const send = useCallback(async () => {
     const prompt = value.trim();
-    if (!prompt) return;
+    if ((!prompt && !files.length) || answerLock.current) return;
     if (asyncQuestion && canReply) {
-      if (answerLock.current) return;
+      // Structured questions are text-only. Keep attached files for the next
+      // ordinary message, rather than silently sending them as an answer.
+      if (!prompt) return;
       answerLock.current = true;
       setSendingAnswer(true);
       setAnswerError(null);
       const body = { interactionId: asyncQuestion.interactionId, text: prompt };
       const receipt = buildInputReceipt(asyncQuestion, body);
-      void sendUserInput(body)
-        .then(() => {
-          dispatchEvent({ type: "input.resolved", interactionId: asyncQuestion.interactionId, resolution: "answered", receipt });
-          // Clear only the submitted draft, never text typed in another session.
-          setDrafts(previous => previous[draftKey] === value ? { ...previous, [draftKey]: "" } : previous);
-        })
-        .catch(error => { if (latestScope.current === scopeId) setAnswerError(error instanceof Error ? error.message : String(error)); })
-        .finally(() => { answerLock.current = false; setSendingAnswer(false); });
-      return;
-    }
-    if (canSteer && control) {
-      if (answerLock.current) return;
-      answerLock.current = true;
-      setSendingAnswer(true);
-      setAnswerError(null);
-      const previous = retryMessage.current;
-      const body = previous?.controlId === control.id && previous.text === prompt
-        ? previous : { controlId: control.id, messageId: crypto.randomUUID(), text: prompt };
-      retryMessage.current = body;
-      void sendFollowup(body).then(() => {
-        dispatch({ type: "FOLLOWUP_ACCEPTED", controlId: control.id, messageId: body.messageId, text: prompt, timestamp: new Date().toISOString() });
-        retryMessage.current = null;
+      try {
+        await sendUserInput(body);
+        dispatchEvent({ type: "input.resolved", interactionId: asyncQuestion.interactionId, resolution: "answered", receipt });
         setDrafts(previous => previous[draftKey] === value ? { ...previous, [draftKey]: "" } : previous);
-      }).catch(error => {
+      } catch (error) {
         if (latestScope.current === scopeId) setAnswerError(error instanceof Error ? error.message : String(error));
-      }).finally(() => { answerLock.current = false; setSendingAnswer(false); });
+      } finally { answerLock.current = false; setSendingAnswer(false); }
       return;
     }
-    if (running || disabled || !prefs?.cwd || isLiveStreamActive() || answerLock.current) return;
-
-    run({
-      prompt,
-      cwd: prefs.cwd,
-      model: prefs.model,
-      effort: prefs.effort,
-      serviceTier: selectedServiceTier(config?.models.find(m => m.value === (prefs.model ?? config.defaults.model)), prefs.serviceTier),
-      sandbox: prefs.sandbox,
-      approvalPolicy: prefs.approvalPolicy,
-      collaborationMode: prefs.collaborationMode ?? "default",
-      skipGitRepoCheck: true,
-      resumeSessionId: resumeId ?? undefined,
-    });
-    setValue("");
-  }, [value, running, disabled, prefs, config, run, resumeId, setValue, asyncQuestion, canReply, canSteer, control, dispatch, dispatchEvent, draftKey, scopeId]);
+    const steering = canSteer && !!control;
+    if (!steering && (running || disabled || !prefs?.cwd || isLiveStreamActive())) return;
+    if (files.length && showcase) return;
+    const captured = files;
+    answerLock.current = true;
+    setSendingAnswer(true);
+    setAnswerError(null);
+    try {
+      const refs = captured.length ? await prepare(captured) : [];
+      const current = latestDraft.current;
+      if (current.draftKey !== draftKey || current.pending ||
+        (steering ? !current.running || current.controlId !== control!.id :
+          current.running || current.cwd !== prefs?.cwd || isLiveStreamActive())) {
+        throw new Error("The conversation changed during upload. Your draft has been kept.");
+      }
+      const attachmentIds = refs.length ? refs.map(ref => ref.id) : undefined;
+      if (steering && control) {
+        const previous = retryMessage.current;
+        const same = previous?.controlId === control.id && previous.text === prompt &&
+          JSON.stringify(previous.attachmentIds ?? []) === JSON.stringify(attachmentIds ?? []);
+        const body: SteerRequest = same ? previous! : {
+          controlId: control.id, messageId: crypto.randomUUID(), text: prompt, attachmentIds,
+        };
+        retryMessage.current = body;
+        await sendFollowup(body);
+        dispatch({ type: "FOLLOWUP_ACCEPTED", controlId: control.id, messageId: body.messageId, text: prompt, ...displayAttachments(refs), timestamp: new Date().toISOString() });
+        retryMessage.current = null;
+      } else if (prefs?.cwd) {
+        void run({
+          prompt, attachmentIds, cwd: prefs.cwd, model: prefs.model, effort: prefs.effort,
+          serviceTier: selectedServiceTier(config?.models.find(m => m.value === (prefs.model ?? config.defaults.model)), prefs.serviceTier),
+          sandbox: prefs.sandbox, approvalPolicy: prefs.approvalPolicy,
+          collaborationMode: prefs.collaborationMode ?? "default",
+          skipGitRepoCheck: true, resumeSessionId: resumeId ?? undefined,
+        }, refs);
+      }
+      clearSent(draftKey, captured);
+      setDrafts(previous => previous[draftKey] === value ? { ...previous, [draftKey]: "" } : previous);
+    } catch (error) {
+      if (latestDraft.current.draftKey === draftKey) setAnswerError(error instanceof Error ? error.message : String(error));
+    } finally { answerLock.current = false; setSendingAnswer(false); }
+  }, [value, files, running, disabled, prefs, config, run, resumeId, asyncQuestion, canReply, canSteer, control, dispatch, dispatchEvent, draftKey, scopeId, prepare, clearSent, showcase]);
 
   const onKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -397,13 +426,38 @@ export function Composer() {
               disabled
                 ? "border-[hsl(var(--overlay)/0.1)]"
                 : "border-[hsl(var(--overlay)/0.12)] focus-within:border-[hsl(var(--overlay)/0.27)]"
-            }`}
+            }` + (draggingFiles ? " composer-file-drop-active" : "")}
+            onDragOver={event => {
+              if (!event.dataTransfer.types.includes("Files")) return;
+              event.preventDefault(); event.dataTransfer.dropEffect = canAttach ? "copy" : "none";
+              if (canAttach) setDraggingFiles(true);
+            }}
+            onDragLeave={event => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDraggingFiles(false); }}
+            onDrop={event => {
+              if (!event.dataTransfer.files.length && !event.dataTransfer.types.includes("Files")) return;
+              event.preventDefault(); setDraggingFiles(false); addFiles(Array.from(event.dataTransfer.files));
+            }}
           >
+            <input ref={fileInput} type="file" multiple hidden aria-label={t("attachments.add")} onChange={event => {
+              addFiles(Array.from(event.currentTarget.files ?? [])); event.currentTarget.value = "";
+            }}/>
+            {files.length > 0 && <div className="composer-attachments" aria-label={t("attachments.selected")}>
+              {files.map(attachment => <AttachmentPreview key={attachment.id} attachment={attachment} disabled={sendingAnswer} onRemove={remove}/>)}
+            </div>}
+            {draggingFiles && <div className="composer-drop-hint">{t("attachments.drop")}</div>}
             <textarea
               ref={textareaRef}
               value={value}
               onChange={(e) => setValue(e.target.value)}
               onKeyDown={onKeyDown}
+              onPaste={event => {
+                const pasted = Array.from(event.clipboardData.files);
+                const incoming = pasted.length ? pasted : Array.from(event.clipboardData.items)
+                  .filter(item => item.kind === "file").map(item => item.getAsFile()).filter((file): file is File => !!file);
+                if (!incoming.length) return;
+                event.preventDefault();
+                addFiles(incoming);
+              }}
               aria-label={liveSend ? "Follow-up message" : "Message Codex"}
               disabled={sendingAnswer || state.isReplayLoading || (running ? pending.length > 0 && !canReply : disabled)}
               rows={1}
@@ -420,11 +474,14 @@ export function Composer() {
               style={{ minHeight: "50px", maxHeight: "200px" }}
             />
 
+            {sendingAnswer && files.length > 0 && !canReply && <div className="composer-live-hint" role="status"><Loader2 size={13} className="animate-spin"/>{t("attachments.uploading")}</div>}
+            {canReply && files.length > 0 && <div className="composer-live-hint">{t("attachments.answerFirst")}</div>}
             {running && !state.isReplayLoading && <div className="composer-live-hint" role="status">
               {liveSend ? <MessageSquarePlus size={13}/> : <Loader2 className="animate-spin" size={13}/>}
               {sendingAnswer ? "Sending…" : canReply ? "Your reply continues the current task." : canSteer ? "Follow-up messages steer the current task." : pending.length ? "Respond using the question card." : "Waiting for the active turn to start."}
             </div>}
             <div className="composer-toolbar flex min-w-0 items-end gap-2">
+              <button type="button" className="composer-attach-button focus-ring" title={t("attachments.add")} aria-label={t("attachments.add")} disabled={!canAttach} onClick={() => fileInput.current?.click()}><Plus size={19}/></button>
               <div className="min-w-0 flex-1"><ConfigPanel /></div>
             {running ? (
               <button
@@ -438,7 +495,7 @@ export function Composer() {
             {!state.isReplayLoading && (
               <button
                 onClick={send}
-                disabled={!value.trim() || sendingAnswer || (running ? !liveSend : disabled)}
+                disabled={(!value.trim() && (canReply || !files.length)) || sendingAnswer || (running ? !liveSend : disabled)}
                 className="codex-send inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-30 disabled:cursor-not-allowed focus-ring"
                 title={canReply ? t("question.sendAnswer") : running ? "Send follow-up (Enter)" : "Send (Enter)"}
                 aria-label={canReply ? t("question.sendAnswer") : running ? "Send follow-up (Enter)" : "Send (Enter)"}

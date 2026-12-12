@@ -466,3 +466,114 @@ test("isolated live text notifies only the active item and keeps the canonical r
   store.clear();
   assert.equal(store.read("a"),undefined);
 });
+
+test("attachment upload security stays local and does not relax JSON requirements for other routes",()=>{
+  const {validateLocalApiRequest}=require("../lib/server/local-api-security.ts");
+  const request=(pathname,overrides={})=>({url:"http://127.0.0.1:3000"+pathname,method:"POST",headers:new Headers({
+    host:"127.0.0.1:3000",origin:"http://127.0.0.1:3000","sec-fetch-site":"same-origin",
+    "content-type":"application/octet-stream","x-codex-webui-upload":"1",...overrides,
+  })});
+  assert.equal(validateLocalApiRequest(request("/api/attachments")).ok,true);
+  assert.equal(validateLocalApiRequest(request("/api/exec")).status,415);
+  assert.equal(validateLocalApiRequest(request("/api/attachments",{"x-codex-webui-upload":""})).status,415);
+  assert.equal(validateLocalApiRequest(request("/api/attachments",{origin:"https://example.com"})).status,403);
+  assert.equal(validateLocalApiRequest(request("/api/attachments",{"sec-fetch-site":"cross-site"})).status,403);
+});
+
+test("private attachment storage preserves bytes, rejects traversal, and constructs native image inputs",async()=>{
+  const {storeAttachment,loadAttachment,resolveAttachments,buildAttachmentInput,safeAttachmentName,readAttachmentBody}=require("../lib/server/attachments.ts");
+  const {displayAttachments,storedImageUrls,MAX_ATTACHMENT_BYTES}=require("../lib/ui/attachments.ts");
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"webui-attachment-fixture-"));
+  const before=process.env.CODEX_HOME;
+  process.env.CODEX_HOME=dir;
+  try{
+    const bytes=Buffer.from("document fixture contents");
+    const a=await storeAttachment("../unsafe\n:name.txt",bytes);
+    const b=await storeAttachment("../unsafe\n:name.txt",bytes);
+    const png=await storeAttachment("clipboard.png",Buffer.from([137,80,78,71,13,10,26,10,0]));
+    assert.notEqual(a.id,b.id);
+    assert.equal(a.name,"unsafe__name.txt");
+    assert.equal(a.image,false);assert.equal(png.image,true);
+    assert.deepEqual(fs.readFileSync(a.path),bytes);
+    assert.equal(fs.statSync(a.path).mode&0o777,0o600);
+    assert.equal(fs.statSync(path.dirname(a.path)).mode&0o777,0o700);
+    assert.equal((await loadAttachment(a.id)).path,a.path);
+    assert.deepEqual(await resolveAttachments([a.id,png.id]),[a,png]);
+    await assert.rejects(loadAttachment("../secret"),e=>e.status===400);
+    await assert.rejects(resolveAttachments([a.id,a.id]),e=>e.status===400);
+    const input=buildAttachmentInput("Inspect the evidence",[a,png]);
+    assert.ok(input[0].text.includes(a.path));assert.ok(input[0].text.includes(png.path));
+    assert.ok(input[0].text.endsWith("Inspect the evidence"));
+    assert.deepEqual(input[1],{type:"localImage",path:png.path});
+    const display=displayAttachments([a,png]);
+    assert.deepEqual(display.images,storedImageUrls(display.attachments));
+    const misleading=await storeAttachment("not-image.png",Buffer.from("plain bytes"));
+    assert.equal(misleading.image,false);
+    assert.equal(storedImageUrls([{path:misleading.path}]).length,0);
+    assert.ok(Buffer.byteLength(safeAttachmentName("文".repeat(200)))<=190);
+    await assert.rejects(readAttachmentBody(new Request("http://localhost/",{method:"POST",headers:{"content-length":String(MAX_ATTACHMENT_BYTES+1)},body:"x"})),e=>e.status===413);
+    await assert.rejects(readAttachmentBody(new Request("http://localhost/",{method:"POST",body:""})),/Empty/);
+    assert.deepEqual(Buffer.from(await readAttachmentBody(new Request("http://localhost/",{method:"POST",body:bytes}))),bytes);
+    fs.unlinkSync(a.path);fs.symlinkSync(b.path,a.path);
+    await assert.rejects(loadAttachment(a.id),e=>e.status===404);
+    const req={prompt:"",cwd:dir,sandbox:"read-only",approvalPolicy:"never",attachmentIds:[png.id]};
+    assert.equal(validateExecRequest(req),null);
+    assert.equal(validateExecRequest({...req,attachmentIds:[]}),"prompt is required");
+    assert.match(validateExecRequest({...req,attachmentIds:["../secret"]}),/Invalid attachment/);
+  }finally{
+    if(before===undefined)delete process.env.CODEX_HOME;else process.env.CODEX_HOME=before;
+    fs.rmSync(dir,{recursive:true,force:true});
+  }
+});
+
+test("replay reconstructs uploaded images and files without embedding image bytes in the UI",async()=>{
+  const {replayRollout}=require("../lib/rollout/replay.ts");
+  const {buildAttachmentInput}=require("../lib/server/attachments.ts");
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"webui-attachment-replay-"));
+  const file=path.join(dir,"rollout.jsonl");
+  const id="019fa17a-b87f-7583-a2df-6b60431f2ebf";
+  const ref={id,name:"screenshot.png",path:path.join(dir,"webui-attachments",id,"file-screenshot.png"),image:true,mime:"image/png",size:9};
+  const raw=buildAttachmentInput("Review screenshot",[ref])[0].text;
+  const rows=[
+    {type:"event_msg",payload:{type:"task_started"}},
+    {type:"event_msg",payload:{type:"user_message",message:raw,images:[]}},
+    {type:"response_item",payload:{type:"message",role:"user",content:[{type:"input_text",text:raw},{type:"input_image",image_url:"data:image/png;base64,AAAA"}]}},
+    {type:"event_msg",payload:{type:"task_complete"}},
+  ];
+  fs.writeFileSync(file,rows.map(row=>JSON.stringify({...row,timestamp:"2026-12-12T01:00:00Z"})).join("\n")+"\n");
+  try{
+    const items=[];
+    for await(const e of replayRollout(file))if(e.type==="item.completed"&&e.item.type==="user_message")items.push(e.item);
+    assert.equal(items.length,1);
+    assert.equal(items[0].text,"Review screenshot");
+    assert.deepEqual(items[0].images,["/api/attachments?id="+id]);
+    assert.equal(items[0].attachments[0].name,ref.name);
+  }finally{fs.rmSync(dir,{recursive:true,force:true})}
+});
+
+test("live steering forwards uploaded files and native images, and retries cannot change the attachment set",async()=>{
+  const {storeAttachment}=require("../lib/server/attachments.ts");
+  const {registerLiveTurn,clearLiveTurn,steerLiveTurn}=require("../lib/codex/live-turns.ts");
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"webui-attachment-steer-"));
+  const before=process.env.CODEX_HOME;
+  process.env.CODEX_HOME=dir;
+  const control={id:"attachment-control",threadId:"thread",turnId:"turn"};
+  const calls=[];
+  registerLiveTurn(control,{request:async(method,params)=>{calls.push({method,params});return {turnId:"turn"}}},new AbortController().signal);
+  try{
+    const a=await storeAttachment("image.png",Buffer.from([137,80,78,71,13,10,26,10,0]));
+    const b=await storeAttachment("notes.txt",Buffer.from("notes"));
+    const body={controlId:control.id,messageId:"019fa17a-b87f-7583-a2df-6b60431f2ebf",text:"",attachmentIds:[a.id,b.id]};
+    await steerLiveTurn(body);
+    assert.equal(calls[0].method,"turn/steer");
+    assert.equal(calls[0].params.expectedTurnId,"turn");
+    assert.ok(calls[0].params.input[0].text.includes(b.path));
+    assert.deepEqual(calls[0].params.input[1],{type:"localImage",path:a.path});
+    await steerLiveTurn(body);assert.equal(calls.length,1);
+    await assert.rejects(steerLiveTurn({...body,attachmentIds:[b.id]}),/Message ID/);
+  }finally{
+    clearLiveTurn(control.id);
+    if(before===undefined)delete process.env.CODEX_HOME;else process.env.CODEX_HOME=before;
+    fs.rmSync(dir,{recursive:true,force:true});
+  }
+});

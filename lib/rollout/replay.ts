@@ -19,6 +19,7 @@
  */
 
 import type { ResponseItem, Usage, AgentMessageItem, UserMessageItem, ReasoningItem, SessionMeta, FileChangeItem, CommandExecutionItem } from "@/types/api";
+import { storedImageUrls, storedAttachmentId } from "@/lib/ui/attachments";
 import { readRolloutLines } from "./reader";
 import type { RolloutLine, ReplayEvent, EventMsgLine, ResponseItemLine } from "./types";
 import { extractReasoningSummaryText } from "@/lib/utils/format";
@@ -32,6 +33,13 @@ import {
   filterDisplayableImageUrls,
   formatUserMessageForDisplay,
 } from "@/lib/codex/user-message";
+
+/** WebUI uploads use stable local preview URLs, rather than embedding the
+ * same image again in replay SSE. Existing native Codex records are unchanged. */
+function userMessageImages(rawText: string, rawImages: unknown[]): string[] {
+  const local = storedImageUrls(extractUserMessageAttachments(rawText));
+  return local.length ? [...new Set(local)] : filterDisplayableImageUrls(rawImages);
+}
 
 /**
  * 回放 rollout 文件为事件流。
@@ -110,7 +118,7 @@ export async function* replayRollout(
         const item = event.item;
         if (item.type === "agent_message" || item.type === "user_message") {
           const text = item.text ?? "";
-          const key = `${item.type}::${normalizeText(text)}`;
+          const key = `${item.type}::${normalizeText(text)}` + (item.type === "user_message" ? JSON.stringify(item.attachments?.filter(a => storedAttachmentId(a.path)).map(a => a.path) ?? []) : "");
           if (seenMessageKeys.has(key)) continue;
           seenMessageKeys.add(key);
         }
@@ -226,9 +234,7 @@ function mapEventMsg(
         id: genId(),
         type: "user_message",
         text: formatUserMessageForDisplay(text),
-        images: filterDisplayableImageUrls(
-          Array.isArray(rawImages) ? rawImages : [],
-        ),
+        images: userMessageImages(text, Array.isArray(rawImages) ? rawImages : []),
         attachments: extractUserMessageAttachments(text),
       };
       events.push({ type: "item.completed", item, timestamp: lineTimestamp });
@@ -326,7 +332,7 @@ function mapResponseItem(
       if (isSystemInjectedContext(text)) {
         return null;
       }
-      const images = filterDisplayableImageUrls(
+      const images = userMessageImages(text,
         (item.content || [])
           .filter((content) => content.type === "input_image")
           .map((content) => content.image_url),
@@ -381,7 +387,7 @@ function mapResponseItem(
     if (rawType === "user_message") {
       const rawText = it.text;
       it.text = formatUserMessageForDisplay(rawText);
-      (it as UserMessageItem).images = filterDisplayableImageUrls(it.images || []);
+      (it as UserMessageItem).images = userMessageImages(rawText, it.images || []);
       (it as UserMessageItem).attachments = extractUserMessageAttachments(rawText);
     }
   }

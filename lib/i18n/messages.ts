@@ -2,6 +2,15 @@ export type Locale = "zh-CN" | "en";
 export type LanguagePreference = Locale | "system";
 
 const en = {
+  "attachments.add": "Add files and images",
+  "attachments.remove": "Remove attachment",
+  "attachments.selected": "Selected attachments",
+  "attachments.drop": "Drop files to attach",
+  "attachments.uploading": "Preparing attachments…",
+  "attachments.notAvailable": "Attachments are not available in this mode or while answering a question.",
+  "attachments.answerFirst": "Files will be kept for your next message. Answer the question first.",
+  "attachments.openImage": "Open attached image",
+
   "sessions.actions": "More options",
   "sessions.deleteChat": "Delete chat",
   "sessions.removeProject": "Remove project",
@@ -134,6 +143,15 @@ const en = {
 export type MessageKey = keyof typeof en;
 
 const zh: Record<MessageKey, string> = {
+  "attachments.add": "添加文件和图片",
+  "attachments.remove": "移除附件",
+  "attachments.selected": "已选附件",
+  "attachments.drop": "拖放文件以添加附件",
+  "attachments.uploading": "正在准备附件…",
+  "attachments.notAvailable": "当前模式或回答问题时无法添加附件。",
+  "attachments.answerFirst": "附件将保留到下一条消息，请先回答问题。",
+  "attachments.openImage": "打开附件图片",
+
   "sessions.actions": "更多选项",
   "sessions.deleteChat": "删除对话",
   "sessions.removeProject": "移除项目",

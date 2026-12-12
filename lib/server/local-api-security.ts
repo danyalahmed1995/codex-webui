@@ -47,7 +47,10 @@ export function validateLocalApiRequest(request: LocalApiRequest): LocalApiValid
 
   if (!SAFE_METHODS.has(request.method.toUpperCase())) {
     const mediaType = request.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
-    if (mediaType !== "application/json") {
+    const upload = request.method.toUpperCase() === "POST" &&
+      requestUrl.pathname === "/api/attachments" && mediaType === "application/octet-stream" &&
+      request.headers.get("x-codex-webui-upload") === "1";
+    if (mediaType !== "application/json" && !upload) {
       return {
         ok: false,
         status: 415,

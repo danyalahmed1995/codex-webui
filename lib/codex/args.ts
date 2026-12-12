@@ -10,6 +10,7 @@
  * 审批策略通过 -c approval_policy=<value> 传递（codex 无独立 --approval-policy flag）。
  */
 
+import { validateAttachmentIds } from "@/lib/ui/attachments";
 import type { ExecRequest, SandboxMode, ApprovalPolicy } from "@/types/api";
 
 /** argv 项类型 */
@@ -102,7 +103,9 @@ export const VALID_APPROVALS: readonly ApprovalPolicy[] = [
 /** 校验 ExecRequest 字段合法性，返回错误消息或 null */
 export function validateExecRequest(req: Partial<ExecRequest> | null): string | null {
   if (!req || typeof req !== "object" || Array.isArray(req)) return "request must be an object";
-  if (typeof req.prompt !== "string" || !req.prompt.trim()) return "prompt is required";
+  const attachmentError = validateAttachmentIds(req.attachmentIds);
+  if (attachmentError) return attachmentError;
+  if (typeof req.prompt !== "string" || (!req.prompt.trim() && !req.attachmentIds?.length)) return "prompt is required";
   if (typeof req.cwd !== "string" || !req.cwd.trim() || req.cwd.includes("\0")) return "cwd is required";
   if (req.model !== undefined && typeof req.model !== "string") return "invalid model";
   if (req.serviceTier !== undefined && req.serviceTier !== "default" && req.serviceTier !== "priority") return "invalid service tier";

@@ -20,12 +20,14 @@ export type ApprovalPolicy = "never" | "on-failure" | "on-request" | "untrusted"
 export type ServiceTier = "default" | "priority";
 export interface ModelServiceTier { id: string; name: string; description: string }
 export interface LiveTurnControl { id: string; threadId: string; turnId: string }
-export interface SteerRequest { controlId: string; messageId: string; text: string }
+export interface AttachmentRef { id: string; name: string; path: string; mime: string; size: number; image: boolean }
+export interface SteerRequest { controlId: string; messageId: string; text: string; attachmentIds?: string[] }
 
 /** POST /api/exec 请求体 */
 export interface ExecRequest {
   /** 用户输入的 prompt */
   prompt: string;
+  attachmentIds?: string[];
   /** 工作目录（cwd），传给 codex -C */
   cwd: string;
   /** 模型名（如 gpt-5-codex、gpt-5、gpt-5-mini），可选，缺省用 codex 默认 */

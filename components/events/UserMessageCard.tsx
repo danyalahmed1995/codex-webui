@@ -26,6 +26,7 @@ import { formatItemTime } from "@/lib/utils/format";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useLanguage } from "@/components/i18n/LanguageProvider";
+import { storedAttachmentId, attachmentUrl } from "@/lib/ui/attachments";
 import { parseBrowserCommentDisplay } from "@/lib/codex/user-message";
 
 interface Props {
@@ -39,7 +40,10 @@ export function UserMessageCard({ item, timestamp }: Props) {
   const [activeImage, setActiveImage] = useState<number | null>(null);
   const images = item.images ?? [];
   const attachments = (item.attachments ?? []).filter(
-    (attachment) => images.length === 0 || !/\.(?:png|jpe?g|gif|webp)$/i.test(attachment.name),
+    (attachment) => {
+      const id = storedAttachmentId(attachment.path);
+      return id ? !images.includes(attachmentUrl(id)) : images.length === 0 || !/\.(?:png|jpe?g|gif|webp)$/i.test(attachment.name);
+    },
   );
   const hasText = item.text.trim().length > 0;
   const browserComment = parseBrowserCommentDisplay(item.text);
@@ -95,12 +99,12 @@ export function UserMessageCard({ item, timestamp }: Props) {
                 type="button"
                 onClick={() => setActiveImage(index)}
                 className="group/image relative h-20 w-28 shrink-0 overflow-hidden rounded-lg border border-[hsl(var(--overlay)/0.12)] bg-[hsl(var(--surface-2))] shadow-sm transition hover:-translate-y-0.5 hover:border-[hsl(var(--primary)/0.45)] hover:shadow-md focus-ring sm:h-24 sm:w-36"
-                aria-label={`放大查看浏览器批注截图 ${index + 1}`}
+                aria-label={t("attachments.openImage") + " " + (index + 1)}
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={src}
-                  alt={`浏览器批注截图 ${index + 1}`}
+                  alt={t("attachments.openImage") + " " + (index + 1)}
                   loading="lazy"
                   className="h-full w-full object-cover object-top transition-transform duration-200 group-hover/image:scale-[1.025]"
                 />
@@ -124,9 +128,10 @@ export function UserMessageCard({ item, timestamp }: Props) {
                   <File className="h-4 w-4" />
                 </span>
                 <span className="min-w-0 text-left">
-                  <span className="block truncate text-xs font-medium text-foreground/85">
-                    {attachment.name}
-                  </span>
+                  {storedAttachmentId(attachment.path) ? <a
+                    className="block truncate text-xs font-medium text-foreground/85 hover:underline focus-ring"
+                    href={attachmentUrl(storedAttachmentId(attachment.path)!, true)} download={attachment.name}
+                  >{attachment.name}</a> : <span className="block truncate text-xs font-medium text-foreground/85">{attachment.name}</span>}
                   <span className="block truncate font-mono text-[9px] text-[hsl(var(--muted-foreground))]">
                     {attachment.path}
                   </span>

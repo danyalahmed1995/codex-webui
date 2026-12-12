@@ -114,7 +114,7 @@ export type Action =
   | { type: "START_REPLAY" }
   | { type: "FINISH_REPLAY" }
   | { type: "START_EXECUTION"; resumeSessionId: string | null }
-  | { type: "FOLLOWUP_ACCEPTED"; controlId: string; messageId: string; text: string; timestamp: string }
+  | { type: "FOLLOWUP_ACCEPTED"; controlId: string; messageId: string; text: string; timestamp: string; images?: UserMessageItem["images"]; attachments?: UserMessageItem["attachments"] }
   | { type: "ADD_PENDING_USER_MESSAGE"; item: UserMessageItem; timestamp?: string }
   | { type: "SET_GLOBAL_RATE_LIMITS"; rateLimits: RateLimits | null }
   | { type: "SET_RESUME"; sessionId: string | null };

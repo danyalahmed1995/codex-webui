@@ -187,6 +187,14 @@ protection globally.
 
 Model, reasoning effort, collaboration mode, sandbox, approval policy, and the working directory are saved per session to `localStorage` under `codex-webui-prefs-v3` and shared across all UI panels via SWR. The interface language is stored independently under `codex-webui-language` as `system`, `zh-CN`, or `en`.
 
+## Files and clipboard images
+
+- Click the **+** in the composer, drop files onto the composer, or paste an image from the clipboard (Cmd+V / Ctrl+V). Preview and remove attachments before sending; ordinary text paste still works.
+- Attach up to 8 files, 20 MiB per file and 50 MiB in total. PNG, JPEG, WebP and GIF are sent as native Codex image input. Other files are supplied as readable local paths; Codex may need a suitable tool to interpret formats such as PDFs or spreadsheets.
+- Attachments work for new messages, resumed conversations and follow-ups to the active turn. Structured question answers are text-only.
+- Files are copied to `$CODEX_HOME/webui-attachments` (default `~/.codex/webui-attachments`), using private directories and unique identifiers, not into the project. Files are only uploaded when sending; failed uploads retain the unsent draft. Filenames are sanitized for local storage. Sent attachments are retained for replay and resumption; WebUI Trash does not delete those copies. Unsaved attachments are not persisted across reloads.
+- The local API serves only stored attachment IDs, not arbitrary paths. Browser uploads remain same-origin, and non-image downloads are served as attachments. Public showcase mode does not upload files.
+
 ## Live follow-ups and response speed
 
 - While a turn is running, type a follow-up in the composer and send it with Enter or the arrow button. It uses Codex's `turn/steer` request and targets the exact active turn rather than launching a new task. The separate Stop button is still available.
