@@ -261,3 +261,78 @@ test("Trash hides individual chats and entire projects, persists safely and rest
   assert.deepEqual(parseTrash("invalid JSON"),[]);
   assert.equal(sessions.length,4);
 });
+
+test("live steering uses the exact active turn, rejects concurrent and stale sends, and deduplicates retries", async()=>{
+  const { registerLiveTurn, clearLiveTurn, steerLiveTurn }=require("../lib/codex/live-turns.ts");
+  const { registerInteraction, clearConnectionInteractions }=require("../lib/codex/interactions.ts");
+  const control={id:"fixture-control",threadId:"fixture-thread",turnId:"fixture-turn"};
+  const abort=new AbortController();
+  let release; const calls=[];
+  const connection={request:async(method,params)=>{calls.push({method,params});await new Promise(r=>release=r);return {turnId:control.turnId}}};
+  const body={controlId:control.id,messageId:"019fa17a-b87f-7583-a2df-6b60431f2ebf",text:"Follow-up instruction"};
+  registerLiveTurn(control,connection,abort.signal);
+  await assert.rejects(steerLiveTurn({...body,controlId:"wrong"}),e=>e.status===409);
+  await assert.rejects(steerLiveTurn({...body,text:" "}),e=>e.status===400);
+  const sending=steerLiveTurn(body);
+  await assert.rejects(steerLiveTurn({...body,messageId:"019fa17a-b87f-7583-a2df-6b60431f2eb0"}),e=>e.status===409);
+  assert.equal(calls[0].method,"turn/steer");
+  assert.equal(calls[0].params.threadId,control.threadId);
+  assert.equal(calls[0].params.expectedTurnId,control.turnId);
+  assert.equal(calls[0].params.clientUserMessageId,body.messageId);
+  assert.equal(calls[0].params.input[0].text,body.text);
+  release();await sending;
+  await steerLiveTurn(body);assert.equal(calls.length,1);
+  await assert.rejects(steerLiveTurn({...body,text:"different"}),e=>e.status===409);
+  registerInteraction("fixture-steer-blocked",{kind:"blocking",connection,requestId:42,questions:[]});
+  await assert.rejects(steerLiveTurn({...body,messageId:"019fa17a-b87f-7583-a2df-6b60431f2eb0"}),/pending question/);
+  clearConnectionInteractions(connection);
+  abort.abort();
+  await assert.rejects(steerLiveTurn(body),e=>e.status===409);
+  clearLiveTurn(control.id);
+  await assert.rejects(steerLiveTurn(body),e=>e.status===409);
+});
+
+test("failed live steer can be retried without creating a new turn",async()=>{
+  const {registerLiveTurn,clearLiveTurn,steerLiveTurn}=require("../lib/codex/live-turns.ts");
+  const control={id:"retry-control",threadId:"thread",turnId:"turn"};
+  let calls=0;
+  const connection={request:async()=>{if(++calls===1)throw Error("temporary RPC failure");return {turnId:"turn"}}};
+  registerLiveTurn(control,connection,new AbortController().signal);
+  const body={controlId:control.id,messageId:"019fa17a-b87f-7583-a2df-6b60431f2eb1",text:"Retry fixture"};
+  try{
+    await assert.rejects(steerLiveTurn(body),/temporary RPC failure/);
+    await steerLiveTurn(body); assert.equal(calls,2);
+  }finally{clearLiveTurn(control.id)}
+});
+
+test("acknowledged follow-ups appear once and cannot leak into a new conversation",()=>{
+  const control={id:"control",threadId:"thread",turnId:"turn"};
+  let s=reducer(initialState,{type:"START_EXECUTION",resumeSessionId:null});
+  s=ev(s,{type:"thread.started",thread_id:"thread",serviceTier:"priority"});
+  assert.equal(s.liveServiceTier,"priority");
+  assert.equal(ev(s,{type:"turn.control",control:{...control,threadId:"wrong"}}),s);
+  s=ev(s,{type:"turn.control",control});
+  s=ev(s,{type:"turn.started"});
+  const action={type:"FOLLOWUP_ACCEPTED",controlId:"control",messageId:"msg",text:"Additional instruction",timestamp:"2026-12-12T01:00:00Z"};
+  s=reducer(s,action);
+  assert.equal(s.timeline.at(-1).item.text,action.text);
+  assert.equal(reducer(s,action),s);
+  s=ev(s,{type:"turn.completed",usage:empty});
+  const next=reducer(s,{type:"START_EXECUTION",resumeSessionId:"thread"});
+  assert.equal(next.liveControl,null);
+  assert.equal(reducer(next,action),next);
+  assert.equal(reducer(initialState,action),initialState);
+});
+
+test("Fast mode is opt-in, scoped to advertised model capabilities and validated at the request boundary",()=>{
+  const {priorityTier,selectedServiceTier}=require("../lib/codex/service-tier.ts");
+  const supported={value:"model",label:"Model",serviceTiers:[{id:"priority",name:"Fast",description:"Increased usage"}]};
+  assert.equal(priorityTier(supported).id,"priority");
+  assert.equal(selectedServiceTier(supported,"priority"),"priority");
+  assert.equal(selectedServiceTier(supported,undefined),"default");
+  assert.equal(selectedServiceTier({value:"other",label:"Other"},"priority"),"default");
+  const req={prompt:"fixture",cwd:"/tmp",sandbox:"read-only",approvalPolicy:"never"};
+  assert.equal(validateExecRequest({...req,serviceTier:"priority"}),null);
+  assert.equal(validateExecRequest({...req,serviceTier:"default"}),null);
+  assert.equal(validateExecRequest({...req,serviceTier:"fast"}),"invalid service tier");
+});

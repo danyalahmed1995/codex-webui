@@ -24,7 +24,7 @@ interface Props {
 
 export function SessionListItem({ session, active, loading, running = false, onClick, onMenu, indented = true }: Props) {
   return (
-    <li className="sidebar-chat-row group/row" onContextMenu={onMenu}>
+    <li className={`sidebar-chat-row group/row ${active ? "sidebar-chat-active" : ""}`} onContextMenu={onMenu}>
       <button
         onClick={onClick}
         aria-current={active ? "true" : undefined}

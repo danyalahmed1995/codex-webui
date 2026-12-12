@@ -12,8 +12,9 @@ import { useActiveSession } from "@/stores/active-session";
 import { useConfig } from "@/hooks/useConfig";
 import { DirectoryPicker } from "@/components/fs/DirectoryPicker";
 import { Select } from "@/components/ui/Select";
-import { FolderOpen, SlidersHorizontal, ChevronDown } from "lucide-react";
-import type { SandboxMode, ApprovalPolicy } from "@/types/api";
+import { FolderOpen, SlidersHorizontal, ChevronDown, Zap, Gauge } from "lucide-react";
+import { priorityTier, selectedServiceTier } from "@/lib/codex/service-tier";
+import type { SandboxMode, ApprovalPolicy, ServiceTier } from "@/types/api";
 import { useLanguage } from "@/components/i18n/LanguageProvider";
 
 export function ConfigPanel() {
@@ -43,6 +44,9 @@ export function ConfigPanel() {
     );
   }
 
+  const model = config.models.find(m => m.value === (prefs.model ?? config.defaults.model));
+  const fast = priorityTier(model);
+  const speed = selectedServiceTier(model, prefs.serviceTier);
   return (
     <fieldset disabled={locked}
       className="codex-config min-w-0 flex flex-wrap items-center gap-1.5 text-xs"
@@ -50,7 +54,7 @@ export function ConfigPanel() {
       aria-label={t("config.label")}
     >
       {/* cwd — 优先占据剩余空间 */}
-      <div className="config-cwd min-w-[100px] max-w-[210px] flex-[1_1_120px]">
+      <div className="config-cwd min-w-[86px] max-w-[145px] flex-[1_1_100px]">
         <span className="config-label sr-only">
           cwd
         </span>
@@ -68,7 +72,7 @@ export function ConfigPanel() {
       </div>
 
       {/* model */}
-      <div className="min-w-[118px] max-w-[170px] flex-[1_1_130px]">
+      <div className="config-model min-w-[116px] max-w-[190px] flex-[1.4_1_132px]">
         <span className="config-label sr-only">
           model
         </span>
@@ -83,12 +87,13 @@ export function ConfigPanel() {
                 if (!m.supportedEfforts.includes(prefs.effort ?? "")) {
                   updatePrefs({
                     model: v,
+                    serviceTier: selectedServiceTier(m, prefs.serviceTier),
                     effort: m.defaultEffort ?? m.supportedEfforts[0],
                   });
                   return;
                 }
               }
-              updatePrefs({ model: v });
+              updatePrefs({ model: v, serviceTier: selectedServiceTier(m, prefs.serviceTier) });
             }}
             placement="top"
             aria-label="Model"
@@ -140,6 +145,21 @@ export function ConfigPanel() {
           className="config-select h-9 rounded-lg px-2.5"
         />
       </div>
+
+      {fast && <div className={`config-speed min-w-[84px] max-w-[110px] flex-[0.7_1_90px] ${speed === "priority" ? "config-speed-fast" : ""}`}>
+        <Select
+          value={speed}
+          options={[
+            { value: "default", label: "Standard", description: "Standard response speed", icon: Gauge },
+            { value: "priority", label: fast.name || "Fast", description: fast.description || "Faster responses; may increase usage", icon: Zap },
+          ]}
+          onChange={value => updatePrefs({ serviceTier: value as ServiceTier })}
+          placement="top"
+          aria-label="Response speed"
+          showDescriptions
+          className="config-select h-9 rounded-lg px-2"
+        />
+      </div>}
 
       <div className="relative shrink-0" ref={advancedRef}>
         <button type="button" className="config-permissions focus-ring" aria-label="Permissions" aria-expanded={advanced} onClick={() => setAdvanced(value => !value)} title={`${prefs.sandbox} · ${prefs.approvalPolicy}`}>

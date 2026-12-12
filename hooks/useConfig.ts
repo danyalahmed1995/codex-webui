@@ -38,6 +38,7 @@ export interface SessionPrefs {
   /** 推理努力级别（minimal/low/medium/high/xhigh/max/ultra） */
   effort?: string;
   collaborationMode?: "default" | "plan";
+  serviceTier?: import("@/types/api").ServiceTier;
   sandbox: SandboxMode;
   approvalPolicy: ApprovalPolicy;
   cwd: string;

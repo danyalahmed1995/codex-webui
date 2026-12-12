@@ -32,6 +32,11 @@ export function expireBlockingInteraction(connection: AppServerConnection, reque
   return null;
 }
 
+export function hasPendingInteraction(connection: AppServerConnection): boolean {
+  for (const interaction of pending.values()) if (interaction.connection === connection) return true;
+  return false;
+}
+
 export function clearConnectionInteractions(connection: AppServerConnection): void {
   for (const [id, interaction] of pending) {
     if (interaction.connection === connection) pending.delete(id);

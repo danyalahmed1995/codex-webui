@@ -32,6 +32,7 @@ import type {
   ResponseItem,
   RateLimits,
   UserMessageItem,
+  LiveTurnControl,
 } from "@/types/api";
 import { initialState, reducer } from "@/lib/session/active-session-state";
 import {
@@ -79,6 +80,8 @@ export type SessionStatus = "idle" | "running" | "completed" | "failed" | "abort
 
 export interface ActiveSessionState {
   status: SessionStatus;
+  liveControl: LiveTurnControl | null;
+  liveServiceTier: string | null;
   threadId: string | null;
   sessionMeta: SessionMeta | null;
   timeline: TimelineEntry[];
@@ -109,6 +112,7 @@ export type Action =
   | { type: "START_REPLAY" }
   | { type: "FINISH_REPLAY" }
   | { type: "START_EXECUTION"; resumeSessionId: string | null }
+  | { type: "FOLLOWUP_ACCEPTED"; controlId: string; messageId: string; text: string; timestamp: string }
   | { type: "ADD_PENDING_USER_MESSAGE"; item: UserMessageItem; timestamp?: string }
   | { type: "SET_GLOBAL_RATE_LIMITS"; rateLimits: RateLimits | null }
   | { type: "SET_RESUME"; sessionId: string | null };

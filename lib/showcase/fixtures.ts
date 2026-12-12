@@ -112,6 +112,7 @@ export const SHOWCASE_CONFIG: ConfigResponse = {
       contextWindow: 128_000,
       defaultEffort: "high",
       supportedEfforts: ["low", "medium", "high", "xhigh"],
+      serviceTiers: [{ id: "priority", name: "Fast", description: "Faster responses; increased usage" }],
     },
     {
       value: "gpt-5.4-mini",

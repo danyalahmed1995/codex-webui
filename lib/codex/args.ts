@@ -31,6 +31,7 @@ function buildPolicyArgs(req: ExecRequest): Argv {
   if (req.effort) {
     args.push("-c", `model_reasoning_effort=${req.effort}`);
   }
+  if (req.serviceTier) args.push("-c", `service_tier=${JSON.stringify(req.serviceTier)}`);
   if (req.cwd) {
     args.push("-C", req.cwd);
   }
@@ -104,6 +105,7 @@ export function validateExecRequest(req: Partial<ExecRequest> | null): string | 
   if (typeof req.prompt !== "string" || !req.prompt.trim()) return "prompt is required";
   if (typeof req.cwd !== "string" || !req.cwd.trim() || req.cwd.includes("\0")) return "cwd is required";
   if (req.model !== undefined && typeof req.model !== "string") return "invalid model";
+  if (req.serviceTier !== undefined && req.serviceTier !== "default" && req.serviceTier !== "priority") return "invalid service tier";
   if (req.effort !== undefined && typeof req.effort !== "string") return "invalid effort";
   if (req.collaborationMode !== undefined && !["default", "plan"].includes(req.collaborationMode)) return "invalid collaboration mode";
   if (req.resumeSessionId !== undefined && (typeof req.resumeSessionId !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(req.resumeSessionId))) return "invalid session id";

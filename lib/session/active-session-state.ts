@@ -19,6 +19,8 @@ const EMPTY_USAGE: Usage = {
 
 export const initialState: ActiveSessionState = {
   status: "idle",
+  liveControl: null,
+  liveServiceTier: null,
   threadId: null,
   sessionMeta: null,
   timeline: [],
@@ -82,6 +84,8 @@ export function reducer(state: ActiveSessionState, action: Action): ActiveSessio
         return {
           ...state,
           status: "running",
+          liveControl: null,
+          liveServiceTier: null,
           error: null,
           isReplay: false,
           isReplayLoading: false,
@@ -97,6 +101,15 @@ export function reducer(state: ActiveSessionState, action: Action): ActiveSessio
         rateLimits: state.rateLimits,
       };
     }
+
+    case "FOLLOWUP_ACCEPTED":
+      if (state.liveControl?.id !== action.controlId) return state;
+      if (state.timeline.some(e => e.kind === "item" && e.item.type === "user_message" && e.item.clientId === action.messageId)) return state;
+      return { ...state, timeline: [...state.timeline, {
+        kind: "item", id: action.messageId,
+        item: { id: action.messageId, type: "user_message", clientId: action.messageId, text: action.text },
+        timestamp: action.timestamp,
+      }] };
 
     case "ADD_PENDING_USER_MESSAGE":
       return {
@@ -137,8 +150,13 @@ function handleEvent(state: ActiveSessionState, event: SseEvent): ActiveSessionS
       return {
         ...state,
         threadId: event.thread_id,
+        liveServiceTier: event.serviceTier ?? null,
         status: "running",
       };
+
+    case "turn.control":
+      if (state.isReplay || state.status !== "running" || state.threadId !== event.control.threadId) return state;
+      return { ...state, liveControl: event.control };
 
     case "turn.started":
       return {

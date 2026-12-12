@@ -137,6 +137,7 @@ export function SessionInspector({ onClose, onOpenDiff }: { onClose: () => void;
         </Section>
         <Section title="Session">
           <Row label="Model" value={model?.label ?? prefs?.model ?? "—"}/>
+          <Row label="Speed" value={state.liveServiceTier === "priority" ? "Fast" : !state.isReplay && state.threadId ? "Standard" : prefs?.serviceTier === "priority" ? "Fast (next turn)" : "Standard (next turn)"}/>
           <Row label="Reasoning" value={prefs?.effort ?? "—"}/>
           <Row label="Mode" value={prefs?.collaborationMode ?? "default"}/>
           <Row label="Sandbox" value={prefs?.sandbox ?? "—"}/>

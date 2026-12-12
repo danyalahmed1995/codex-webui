@@ -17,6 +17,11 @@ export type SandboxMode = "read-only" | "workspace-write" | "danger-full-access"
 /** 审批策略枚举（通过 -c approval_policy=<value> 传递） */
 export type ApprovalPolicy = "never" | "on-failure" | "on-request" | "untrusted";
 
+export type ServiceTier = "default" | "priority";
+export interface ModelServiceTier { id: string; name: string; description: string }
+export interface LiveTurnControl { id: string; threadId: string; turnId: string }
+export interface SteerRequest { controlId: string; messageId: string; text: string }
+
 /** POST /api/exec 请求体 */
 export interface ExecRequest {
   /** 用户输入的 prompt */
@@ -27,6 +32,7 @@ export interface ExecRequest {
   model?: string;
   /** 推理努力级别（minimal/low/medium/high/xhigh），可选 */
   effort?: string;
+  serviceTier?: ServiceTier;
   /** 协作模式；plan 模式允许 Codex 在 turn 中发起结构化提问。 */
   collaborationMode?: "default" | "plan";
   /** sandbox 模式 */
@@ -224,6 +230,7 @@ export interface PlanUpdateItem {
 /** 用户消息 item（回放时从 rollout 映射） */
 export interface UserMessageItem {
   id: string;
+  clientId?: string;
   type: "user_message";
   text: string;
   /** Browser-comment screenshots or other images attached to the user turn. */
@@ -307,6 +314,7 @@ export type ItemType = ResponseItem["type"];
 export interface ThreadStartedEvent {
   type: "thread.started";
   thread_id: string;
+  serviceTier?: string | null;
 }
 
 export interface TurnStartedEvent {
@@ -449,6 +457,7 @@ export interface UsageUpdatedSseEvent {
 /** 统一 SSE 事件联合：前端 reducer 只处理这些事件 */
 export type SseEvent =
   | CodexEvent
+  | { type: "turn.control"; control: LiveTurnControl }
   | SessionMetaSseEvent
   | RateLimitsUpdatedSseEvent
   | UsageUpdatedSseEvent
@@ -483,6 +492,7 @@ export interface ModelOption {
   defaultEffort?: string;
   /** 该模型支持的 effort 列表 */
   supportedEfforts?: string[];
+  serviceTiers?: ModelServiceTier[];
 }
 
 export interface EffortOption {

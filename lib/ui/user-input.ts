@@ -1,5 +1,5 @@
 import type { ActiveSessionState } from "@/stores/active-session";
-import type { UserInputAnswerReceipt, UserInputRequestItem, UserInputResponseRequest } from "@/types/api";
+import type { UserInputAnswerReceipt, UserInputRequestItem, UserInputResponseRequest, SteerRequest } from "@/types/api";
 
 /** Historical or closed questions cannot be submitted again. */
 export function pendingUserInputs(state: ActiveSessionState): UserInputRequestItem[] {
@@ -32,4 +32,14 @@ export function buildInputReceipt(item: UserInputRequestItem, body: UserInputRes
     const value = Array.isArray(answer) ? answer.join(", ") : answer ?? "";
     return [q.id, { kind: customIds.includes(q.id) || !q.options?.some(o => o.label === value) ? "custom" as const : "option" as const, value }];
   })) };
+}
+
+export async function sendFollowup(body: SteerRequest): Promise<void> {
+  const response = await fetch("/api/exec/steer", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    const result = await response.json().catch(() => null) as { error?: string } | null;
+    throw new Error(result?.error ?? `HTTP ${response.status}`);
+  }
 }

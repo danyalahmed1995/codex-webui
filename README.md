@@ -187,6 +187,13 @@ protection globally.
 
 Model, reasoning effort, collaboration mode, sandbox, approval policy, and the working directory are saved per session to `localStorage` under `codex-webui-prefs-v3` and shared across all UI panels via SWR. The interface language is stored independently under `codex-webui-language` as `system`, `zh-CN`, or `en`.
 
+## Live follow-ups and response speed
+
+- While a turn is running, type a follow-up in the composer and send it with Enter or the arrow button. It uses Codex's `turn/steer` request and targets the exact active turn rather than launching a new task. The separate Stop button is still available.
+- During initialization, draft a follow-up and send once the turn is ready. If Codex is waiting for structured input, answer through the card (or the composer for a single non-secret async question). A failed follow-up keeps its draft for manual retry.
+- Choose **Standard** or **Fast** in the composer for models whose installed Codex catalog advertises the priority service tier. Fast is opt-in and may increase usage; it is separate from reasoning effort and applies when starting the next turn. The inspector identifies the confirmed tier for live execution.
+- Follow-ups are handed to the CLI for processing at its supported interruption points; they do not instantly terminate a currently running command. Background execution remains outside the scope of this client.
+
 ## Reliability and performance
 
 - Active executions are protected by a confirmation before conversation navigation, and the browser warns before reloading or closing the tab. This does not make jobs independent of the browser.
@@ -201,7 +208,7 @@ Model, reasoning effort, collaboration mode, sandbox, approval policy, and the w
 - **Notification permission.** Desktop notifications require a supported browser, site permission and OS notification permission. Keep the WebUI tab open; this is not a background-job or push-notification service.
 - **Answer receipts.** Confirmed replies remain visible throughout the current live conversation, including virtual-row remounts. Historical replay does not reconstruct interactive answer cards from original rollout records. Secret answers are not retained in display receipts.
 
-- **Interactive questions depend on CLI capabilities.** Blocking questions use the server-request response mechanism; newer asynchronous questions use turn steering. A closed or interrupted turn cannot receive answers, and arbitrary mid-task steering is not supported unless an async question is pending. Permission approvals remain separate and are routed to Codex's automatic reviewer.
+- **Interactive questions depend on CLI capabilities.** Blocking questions use the server-request response mechanism; newer asynchronous questions use turn steering. A closed or interrupted turn cannot receive answers, and ordinary follow-ups are supported while the active turn accepts steering. Blocking questions must be answered through their card. Permission approvals remain separate and are routed to Codex's automatic reviewer.
 - **Windows `.cmd` shim.** If codex is installed via npm on Windows, the app prefers launching `codex.js` through `node` to avoid `.cmd` shim / `shell:true` security issues. If that fails, set `CODEX_BIN` to the real executable.
 - **Single user.** No authentication, no multi-tenant isolation. Bind is `127.0.0.1` only.
 - **Single active stream per page.** Switching conversations during a live execution requires confirmation and stops the task. Background jobs and simultaneous execution across conversations are not implemented.

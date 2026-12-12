@@ -19,9 +19,9 @@ import { confirmSessionNavigation, isLiveStreamActive } from "@/hooks/stream-con
 import { useExecStream } from "@/hooks/useExecStream";
 import { useConfig } from "@/hooks/useConfig";
 import { useSkills } from "@/hooks/useSkills";
-import { buildInputReceipt, pendingUserInputs, sendUserInput } from "@/lib/ui/user-input";
+import { buildInputReceipt, pendingUserInputs, sendUserInput, sendFollowup } from "@/lib/ui/user-input";
 import { useActiveSession } from "@/stores/active-session";
-import { ArrowUp, Square, CornerDownLeft, History, Sparkles } from "lucide-react";
+import { ArrowUp, Square, CornerDownLeft, History, Sparkles, Loader2, MessageSquarePlus } from "lucide-react";
 import { SlashCommandMenu } from "./SlashCommandMenu";
 import { SkillMenu } from "./SkillMenu";
 import { ConfigPanel } from "@/components/config/ConfigPanel";
@@ -29,12 +29,13 @@ import {
   filterSlashCommands,
   type SlashCommand,
 } from "@/lib/codex/slash-commands";
+import { selectedServiceTier } from "@/lib/codex/service-tier";
 import type { SkillInfo } from "@/types/api";
 import { useLanguage } from "@/components/i18n/LanguageProvider";
 
 export function Composer() {
   const { t } = useLanguage();
-  const { prefs } = useConfig();
+  const { prefs, config } = useConfig();
   const { skills } = useSkills();
   const { run, abort, isRunning } = useExecStream();
   const { state, dispatch, dispatchEvent } = useActiveSession();
@@ -46,6 +47,18 @@ export function Composer() {
     setDrafts(previous => ({ ...previous, [draftKey]: text }));
   }, [draftKey]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const previousDraftKey = useRef(draftKey);
+  useEffect(() => {
+    const previous = previousDraftKey.current;
+    previousDraftKey.current = draftKey;
+    // A new thread gets its ID after launch. Keep a follow-up typed during startup.
+    if (previous !== draftKey && previous.startsWith("new:") && state.status === "running" && !state.isReplay && state.threadId === state.resumeSessionId) {
+      setDrafts(old => {
+        if (!old[previous]) return old;
+        return { ...old, [draftKey]: old[draftKey] ?? old[previous], [previous]: "" };
+      });
+    }
+  }, [draftKey, state.status, state.isReplay, state.threadId, state.resumeSessionId]);
 
   // slash 命令菜单状态
   const [slashOpen, setSlashOpen] = useState(false);
@@ -60,10 +73,18 @@ export function Composer() {
   const resumeId = state.resumeSessionId;
   const pending = useMemo(() => pendingUserInputs(state), [state]);
   const asyncQuestion = pending.length === 1 && pending[0].mode === "async" ? pending[0] : undefined;
+  const control = state.liveControl;
+  const canSteer = isRunning && !!control && pending.length === 0;
+  const canReply = Boolean(asyncQuestion && !asyncQuestion.questions.some(q => q.isSecret));
+  const liveSend = canSteer || canReply;
   const [sendingAnswer, setSendingAnswer] = useState(false);
   const [answerError, setAnswerError] = useState<string | null>(null);
   const answerLock = useRef(false);
-  useEffect(() => setAnswerError(null), [asyncQuestion?.interactionId, resumeId]);
+  const retryMessage = useRef<{ controlId: string; text: string; messageId: string } | null>(null);
+  const scopeId = control?.id ?? resumeId;
+  const latestScope = useRef(scopeId);
+  latestScope.current = scopeId;
+  useEffect(() => setAnswerError(null), [asyncQuestion?.interactionId, scopeId]);
 
   // 从输入值中提取 slash 前缀（仅在首字符为 / 且未含空格时触发）
   const slashPrefix = useMemo(() => {
@@ -185,7 +206,7 @@ export function Composer() {
   const send = useCallback(() => {
     const prompt = value.trim();
     if (!prompt) return;
-    if (asyncQuestion) {
+    if (asyncQuestion && canReply) {
       if (answerLock.current) return;
       answerLock.current = true;
       setSendingAnswer(true);
@@ -198,17 +219,36 @@ export function Composer() {
           // Clear only the submitted draft, never text typed in another session.
           setDrafts(previous => previous[draftKey] === value ? { ...previous, [draftKey]: "" } : previous);
         })
-        .catch(error => setAnswerError(error instanceof Error ? error.message : String(error)))
+        .catch(error => { if (latestScope.current === scopeId) setAnswerError(error instanceof Error ? error.message : String(error)); })
         .finally(() => { answerLock.current = false; setSendingAnswer(false); });
       return;
     }
-    if (running || disabled || !prefs?.cwd || isLiveStreamActive()) return;
+    if (canSteer && control) {
+      if (answerLock.current) return;
+      answerLock.current = true;
+      setSendingAnswer(true);
+      setAnswerError(null);
+      const previous = retryMessage.current;
+      const body = previous?.controlId === control.id && previous.text === prompt
+        ? previous : { controlId: control.id, messageId: crypto.randomUUID(), text: prompt };
+      retryMessage.current = body;
+      void sendFollowup(body).then(() => {
+        dispatch({ type: "FOLLOWUP_ACCEPTED", controlId: control.id, messageId: body.messageId, text: prompt, timestamp: new Date().toISOString() });
+        retryMessage.current = null;
+        setDrafts(previous => previous[draftKey] === value ? { ...previous, [draftKey]: "" } : previous);
+      }).catch(error => {
+        if (latestScope.current === scopeId) setAnswerError(error instanceof Error ? error.message : String(error));
+      }).finally(() => { answerLock.current = false; setSendingAnswer(false); });
+      return;
+    }
+    if (running || disabled || !prefs?.cwd || isLiveStreamActive() || answerLock.current) return;
 
     run({
       prompt,
       cwd: prefs.cwd,
       model: prefs.model,
       effort: prefs.effort,
+      serviceTier: selectedServiceTier(config?.models.find(m => m.value === (prefs.model ?? config.defaults.model)), prefs.serviceTier),
       sandbox: prefs.sandbox,
       approvalPolicy: prefs.approvalPolicy,
       collaborationMode: prefs.collaborationMode ?? "default",
@@ -216,12 +256,16 @@ export function Composer() {
       resumeSessionId: resumeId ?? undefined,
     });
     setValue("");
-  }, [value, running, disabled, prefs, run, resumeId, setValue, asyncQuestion, dispatchEvent, draftKey]);
+  }, [value, running, disabled, prefs, config, run, resumeId, setValue, asyncQuestion, canReply, canSteer, control, dispatch, dispatchEvent, draftKey, scopeId]);
 
   const onKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
       if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-      if (asyncQuestion && e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); return; }
+      // Live input is always literal; slash commands cannot reset a running task.
+      if (running) {
+        if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
+        return;
+      }
       // skill 菜单打开时优先处理（与 slash 菜单互斥，不会同时打开）
       if (skillOpen && filteredSkills.length > 0) {
         if (e.key === "ArrowDown") {
@@ -329,7 +373,7 @@ export function Composer() {
       <div className="mx-auto max-w-4xl">
         <div className="relative">
           {/* slash 命令补全菜单 */}
-          {!asyncQuestion && slashOpen && filteredCommands.length > 0 && (
+          {!running && slashOpen && filteredCommands.length > 0 && (
             <SlashCommandMenu
               commands={filteredCommands}
               selectedIndex={slashIndex}
@@ -339,7 +383,7 @@ export function Composer() {
           )}
 
           {/* skill 补全菜单（/skills @ 触发） */}
-          {!asyncQuestion && skillOpen && filteredSkills.length > 0 && (
+          {!running && skillOpen && filteredSkills.length > 0 && (
             <SkillMenu
               skills={filteredSkills}
               selectedIndex={skillIndex}
@@ -360,10 +404,13 @@ export function Composer() {
               value={value}
               onChange={(e) => setValue(e.target.value)}
               onKeyDown={onKeyDown}
-              disabled={asyncQuestion ? sendingAnswer : disabled || state.isReplayLoading || (isRunning && !resumeId)}
+              aria-label={liveSend ? "Follow-up message" : "Message Codex"}
+              disabled={sendingAnswer || state.isReplayLoading || (running ? pending.length > 0 && !canReply : disabled)}
               rows={1}
               placeholder={
-                asyncQuestion ? t("question.placeholder") : state.isReplayLoading ? "Loading conversation history…" : disabled
+                state.isReplayLoading ? "Loading conversation history…" :
+                canReply ? t("question.placeholder") :
+                running ? pending.length ? "Answer the question card above…" : canSteer ? "Add a follow-up message…" : "Codex is starting. You can prepare a follow-up…" : disabled
                   ? t("composer.setCwd")
                   : resumeId
                     ? t("composer.continue")
@@ -373,6 +420,10 @@ export function Composer() {
               style={{ minHeight: "50px", maxHeight: "200px" }}
             />
 
+            {running && !state.isReplayLoading && <div className="composer-live-hint" role="status">
+              {liveSend ? <MessageSquarePlus size={13}/> : <Loader2 className="animate-spin" size={13}/>}
+              {sendingAnswer ? "Sending…" : canReply ? "Your reply continues the current task." : canSteer ? "Follow-up messages steer the current task." : pending.length ? "Respond using the question card." : "Waiting for the active turn to start."}
+            </div>}
             <div className="composer-toolbar flex min-w-0 items-end gap-2">
               <div className="min-w-0 flex-1"><ConfigPanel /></div>
             {running ? (
@@ -384,19 +435,20 @@ export function Composer() {
                 <Square className="h-3.5 w-3.5 fill-current" />
               </button>
             ) : null}
-            {(!running || asyncQuestion) && (
+            {!state.isReplayLoading && (
               <button
                 onClick={send}
-                disabled={!value.trim() || (asyncQuestion ? sendingAnswer : disabled)}
+                disabled={!value.trim() || sendingAnswer || (running ? !liveSend : disabled)}
                 className="codex-send inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-30 disabled:cursor-not-allowed focus-ring"
-                title={asyncQuestion ? t("question.sendAnswer") : "Send (Enter)"}
+                title={canReply ? t("question.sendAnswer") : running ? "Send follow-up (Enter)" : "Send (Enter)"}
+                aria-label={canReply ? t("question.sendAnswer") : running ? "Send follow-up (Enter)" : "Send (Enter)"}
               >
-                <ArrowUp className="h-4 w-4" />
+                {sendingAnswer ? <Loader2 className="h-4 w-4 animate-spin"/> : <ArrowUp className="h-4 w-4" />}
               </button>
             )}
             </div>
           </div>
-          {answerError && asyncQuestion && <p role="alert" className="px-2 pt-2 text-xs text-[hsl(var(--danger))]">{answerError}</p>}
+          {answerError && <p role="alert" className="px-2 pt-2 text-xs text-[hsl(var(--danger))]">{answerError}</p>}
         </div>
 
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-1">
@@ -424,7 +476,7 @@ export function Composer() {
               <CornerDownLeft className="h-3 w-3" />
               {t("composer.newline")}
             </span>
-            {(slashOpen || skillOpen) && (
+            {!running && (slashOpen || skillOpen) && (
               <span className="font-mono">{t("composer.selectHint")}</span>
             )}
           </span>

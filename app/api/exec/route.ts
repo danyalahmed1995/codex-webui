@@ -4,6 +4,9 @@ import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import type { ExecRequest, Usage } from "@/types/api";
 import { createSseResponse } from "@/lib/server/sse";
+import { registerLiveTurn, clearLiveTurn } from "@/lib/codex/live-turns";
+import { getConfigResponse } from "@/lib/server/config";
+import { priorityTier } from "@/lib/codex/service-tier";
 import { validateExecRequest } from "@/lib/codex/args";
 import { AppServerConnection } from "@/lib/codex/app-server";
 import {
@@ -42,6 +45,13 @@ export async function POST(request: NextRequest): Promise<Response> {
   const validationError = validateExecRequest(body);
   if (validationError) return Response.json({ error: validationError }, { status: 400 });
   const req = body as ExecRequest;
+  const catalog = getConfigResponse();
+  const model = catalog.models.find(m => m.value === (req.model ?? catalog.defaults.model));
+  if (req.serviceTier === "priority" && !priorityTier(model)) {
+    return Response.json({ error: "Fast mode is not advertised for this model. Select Standard or another model." }, { status: 400 });
+  }
+  // Explicit Standard resets a resumed Fast thread. Legacy clients can omit the tier.
+  const tier = req.serviceTier;
 
   return createSseResponse(async (emit, signal) => {
     let connection: AppServerConnection | undefined;
@@ -57,10 +67,12 @@ export async function POST(request: NextRequest): Promise<Response> {
     let latestUsage = EMPTY_USAGE;
     let terminal = false;
     const seenAsyncQuestions = new Set<string>();
+    let controlId: string | undefined;
     try {
       const common = {
         cwd: req.cwd,
         model: req.model || null,
+        ...(tier ? { serviceTier: tier } : {}),
         approvalPolicy: req.approvalPolicy === "on-failure" ? "on-request" : req.approvalPolicy,
         // Web UI 目前只呈现结构化问题；权限审批仍交给 Codex 的自动审查器，
         // 避免 app-server 在不可见的 approval request 上挂起。
@@ -80,7 +92,9 @@ export async function POST(request: NextRequest): Promise<Response> {
       const threadId = readThreadId(result) ?? req.resumeSessionId;
       if (!threadId) throw new Error("app-server returned no thread id");
 
-      await emit({ type: "thread.started", thread_id: threadId });
+      const effectiveTier = readString(result, "serviceTier");
+      if (tier === "priority" && effectiveTier !== "priority") throw new Error("Codex did not confirm Fast mode for this thread");
+      await emit({ type: "thread.started", thread_id: threadId, serviceTier: effectiveTier });
       const activeModel = readString(result, "model") ?? req.model ?? "";
       const turnResult = await connection.request("turn/start", {
         threadId,
@@ -88,6 +102,7 @@ export async function POST(request: NextRequest): Promise<Response> {
         cwd: req.cwd,
         model: req.model || null,
         effort: req.effort || null,
+        ...(tier ? { serviceTier: tier } : {}),
         approvalPolicy: common.approvalPolicy,
         approvalsReviewer: common.approvalsReviewer,
         collaborationMode: req.collaborationMode === "plan"
@@ -103,6 +118,12 @@ export async function POST(request: NextRequest): Promise<Response> {
       });
 
       const activeTurn = (turnResult as { turn?: { id?: string } })?.turn?.id;
+      if (activeTurn) {
+        controlId = randomUUID();
+        const control = { id: controlId, threadId, turnId: activeTurn };
+        registerLiveTurn(control, connection, signal);
+        await emit({ type: "turn.control", control });
+      }
       for await (const message of connection.events()) {
         if (signal.aborted) break;
         const method = message.method;
@@ -156,6 +177,7 @@ export async function POST(request: NextRequest): Promise<Response> {
         } else if (method === "turn/completed") {
           const turn = (params.turn ?? {}) as Record<string, unknown>;
           terminal = true;
+          if (controlId) clearLiveTurn(controlId);
           if (turn.status === "interrupted" || turn.status === "aborted" || turn.status === "cancelled") {
             await emit({ type: "turn.aborted" });
           } else if (turn.status !== "completed") {
@@ -188,6 +210,7 @@ export async function POST(request: NextRequest): Promise<Response> {
         stderr: connection.stderr().trim().slice(-2000) || undefined,
       });
     } finally {
+      if (controlId) clearLiveTurn(controlId);
       clearConnectionInteractions(connection);
       connection.kill();
     }

@@ -58,6 +58,8 @@ interface CachedModel {
   context_window?: number;
   visibility?: string;
   supported_in_api?: boolean;
+  service_tiers?: Array<{ id: string; name: string; description: string }>;
+  additional_speed_tiers?: string[];
 }
 
 interface ModelsCache {
@@ -234,6 +236,9 @@ function buildModelOptions(
       contextWindow: m.context_window,
       defaultEffort: m.default_reasoning_level,
       supportedEfforts: filteredEfforts,
+      serviceTiers: Array.isArray(m.service_tiers)
+        ? m.service_tiers.filter(t => t && typeof t.id === "string" && typeof t.name === "string" && typeof t.description === "string")
+        : m.additional_speed_tiers?.includes("fast") ? [{ id: "priority", name: "Fast", description: "Faster responses; may increase usage" }] : [],
     };
   });
 }
