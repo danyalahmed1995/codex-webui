@@ -11,7 +11,8 @@
  * 弹层最大高度 240px，内部 overflow-y-auto，支持滚动。
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { fitComposerPopover } from "@/lib/ui/composer-popover";
 import { ChevronDown, Check, type LucideIcon } from "lucide-react";
 
 export interface SelectOption {
@@ -43,6 +44,16 @@ export function Select({
 }: SelectProps) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const popup = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!open || !ref.current?.closest(".codex-config")) return;
+    const fit = () => {
+      if (ref.current && popup.current) fitComposerPopover(ref.current, popup.current, showDescriptions ? 240 : 176);
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, [open, showDescriptions]);
   const current = options.find((o) => o.value === value);
 
   // 点击外部关闭
@@ -86,6 +97,7 @@ export function Select({
 
       {open && (
         <div
+          ref={popup}
           className={`codex-popover codex-glass codex-effects absolute z-50 left-0 right-0 ${showDescriptions ? "min-w-[220px] right-auto" : "min-w-[150px]"} ${
             placement === "top" ? "bottom-full mb-1" : "top-full mt-1"
           } max-h-60 overflow-y-auto rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--surface))] py-1 shadow-lg animate-fade-in`}

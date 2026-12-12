@@ -75,7 +75,7 @@ export function UserMessageCard({ item, timestamp }: Props) {
         <User className="h-4 w-4 text-[hsl(var(--muted-foreground))]" />
       </div>
       {/* 气泡内容：靠右对齐，最大宽度限制 80% */}
-      <div className="flex w-full max-w-[80%] min-w-0 flex-col items-end">
+      <div className="flex w-fit max-w-[82%] min-w-0 flex-col items-end">
         {/* 头部：you + 时间戳 */}
         <div className="mb-1 flex items-center gap-2">
           {timestamp && (
@@ -87,7 +87,7 @@ export function UserMessageCard({ item, timestamp }: Props) {
             </span>
           )}
           <span className="text-sm font-semibold text-foreground">
-            you
+            {t("composer.you")}
           </span>
         </div>
         {/* 附件独立于正文气泡，以紧凑缩略样式展示 */}
@@ -143,7 +143,7 @@ export function UserMessageCard({ item, timestamp }: Props) {
 
         {/* 灰色圆角矩形背景仅包裹正文 */}
         {hasText && (
-          <div className="codex-user-bubble w-full min-w-0 overflow-hidden rounded-2xl px-3.5 py-[8px] text-sm text-foreground/90">
+          <div className="codex-user-bubble w-fit max-w-full min-w-0 overflow-hidden px-3.5 py-[8px] text-sm text-foreground/90">
             {browserComment ? (
               <div className="py-0.5">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground/80">

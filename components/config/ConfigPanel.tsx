@@ -7,7 +7,8 @@
  * 每个控件使用一致的标签层级和弹性基宽，窄屏时按字段自然换行。
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { fitComposerPopover } from "@/lib/ui/composer-popover";
 import { useActiveSession } from "@/stores/active-session";
 import { useConfig } from "@/hooks/useConfig";
 import { DirectoryPicker } from "@/components/fs/DirectoryPicker";
@@ -25,6 +26,16 @@ export function ConfigPanel() {
   const { t } = useLanguage();
   const [advanced, setAdvanced] = useState(false);
   const advancedRef = useRef<HTMLDivElement>(null);
+  const advancedMenu = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!advanced) return;
+    const fit = () => {
+      if (advancedRef.current && advancedMenu.current) fitComposerPopover(advancedRef.current, advancedMenu.current, 300, "right");
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, [advanced]);
   useEffect(() => {
     if (!advanced) return;
     const close = (event: MouseEvent) => { if (!advancedRef.current?.contains(event.target as Node)) setAdvanced(false); };
@@ -49,22 +60,23 @@ export function ConfigPanel() {
   const speed = selectedServiceTier(model, prefs.serviceTier);
   return (
     <fieldset disabled={locked}
-      className="codex-config min-w-0 flex flex-wrap items-center gap-1.5 text-xs"
+      className="codex-config"
       data-config-panel="true"
       aria-label={t("config.label")}
     >
       {/* cwd — 优先占据剩余空间 */}
-      <div className="config-cwd min-w-[86px] max-w-[145px] flex-[1_1_100px]">
+      <div className="config-field config-cwd">
         <span className="config-label sr-only">
           cwd
         </span>
         <button
+          type="button"
           onClick={() => setPickerOpen(true)}
           aria-label="Select working directory"
           className="config-select flex h-9 w-full min-w-0 items-center gap-1.5 rounded-lg border border-[hsl(var(--overlay)/0.1)] bg-[hsl(var(--surface-2))] px-2.5 text-left transition-colors hover:border-[hsl(var(--primary)/0.25)] hover:bg-[hsl(var(--overlay)/0.05)] focus-ring"
           title={prefs.cwd ? prefs.cwd.split(/[\\/]/).filter(Boolean).pop() || prefs.cwd : "Select folder"}
         >
-          <FolderOpen className="h-3 w-3 shrink-0 text-[hsl(var(--muted-foreground))]" />
+          <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[hsl(var(--muted-foreground))]" />
           <span className="truncate text-xs text-foreground/80">
             {prefs.cwd ? prefs.cwd.split(/[\\/]/).filter(Boolean).pop() || prefs.cwd : "Select folder"}
           </span>
@@ -72,7 +84,7 @@ export function ConfigPanel() {
       </div>
 
       {/* model */}
-      <div className="config-model min-w-[116px] max-w-[190px] flex-[1.4_1_132px]">
+      <div className="config-field config-model">
         <span className="config-label sr-only">
           model
         </span>
@@ -103,7 +115,7 @@ export function ConfigPanel() {
       </div>
 
       {/* effort */}
-      <div className="min-w-[78px] max-w-[104px] flex-[0.6_1_82px]">
+      <div className="config-field config-effort">
         <span className="config-label sr-only">
           effort
         </span>
@@ -129,7 +141,7 @@ export function ConfigPanel() {
       </div>
 
       {/* collaboration mode */}
-      <div className="min-w-[78px] max-w-[104px] flex-[0.6_1_82px]">
+      <div className="config-field config-mode">
         <span className="config-label sr-only">
           mode
         </span>
@@ -146,7 +158,7 @@ export function ConfigPanel() {
         />
       </div>
 
-      {fast && <div className={`config-speed min-w-[84px] max-w-[110px] flex-[0.7_1_90px] ${speed === "priority" ? "config-speed-fast" : ""}`}>
+      {fast && <div className={`config-field config-speed ${speed === "priority" ? "config-speed-fast" : ""}`}>
         <Select
           value={speed}
           options={[
@@ -161,11 +173,11 @@ export function ConfigPanel() {
         />
       </div>}
 
-      <div className="relative shrink-0" ref={advancedRef}>
+      <div className="config-field config-permission-field relative" ref={advancedRef}>
         <button type="button" className="config-permissions focus-ring" aria-label="Permissions" aria-expanded={advanced} onClick={() => setAdvanced(value => !value)} title={`${prefs.sandbox} · ${prefs.approvalPolicy}`}>
           <SlidersHorizontal size={14}/><span className={prefs.sandbox === "danger-full-access" ? "permission-danger" : ""}>{prefs.sandbox === "danger-full-access" ? "Full access" : prefs.sandbox === "workspace-write" ? "Workspace" : prefs.sandbox}</span><ChevronDown size={12}/>
         </button>
-        {advanced && <div className="config-advanced codex-glass codex-effects animate-fade-in">
+        {advanced && <div ref={advancedMenu} className="config-advanced codex-glass codex-effects animate-fade-in">
           <div className="mb-3 text-sm font-semibold">Execution permissions</div>
           <div className="config-advanced-label">Sandbox<Select value={prefs.sandbox} options={config.sandboxes.map(s => ({ value: s, label: s }))} onChange={v => updatePrefs({ sandbox: v as SandboxMode })} placement="top" aria-label="Sandbox" className="h-9"/></div>
           <div className="config-advanced-label">Approval<Select value={prefs.approvalPolicy} options={config.approvals.map(a => ({ value: a, label: a }))} onChange={v => updatePrefs({ approvalPolicy: v as ApprovalPolicy })} placement="top" aria-label="Approval" className="h-9"/></div>

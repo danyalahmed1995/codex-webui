@@ -193,6 +193,10 @@ Open **Plugins & Skills** in the sidebar to inspect installed plugins, enabled o
 
 Computer Use is shown as a plugin and MCP capability, not as a fabricated skill. A discovered tool catalog or enabled plugin is not proof that desktop permissions or a live tool session work. Standalone inventory does not inspect the active turn's runtime connection. The catalog is read-only; it does not install, enable, authenticate, or execute plugins and does not expose credentials or tool schemas. The public showcase uses synthetic inventory.
 
+## Composer and conversation
+
+The docked composer shares the selected workspace palette, keeps attachments and execution actions distinct from the configuration controls, and expands multiline drafts up to a bounded height. Configuration controls wrap in narrower chat columns; dropdowns stay within the visible conversation area when the inspector is open. The dock uses a small decorative fade instead of a continuously blurred conversation surface. Shadows, animation and the fade respect the existing performance options.
+
 ## Files and clipboard images
 
 - Click the **+** in the composer, drop files onto the composer, or paste an image from the clipboard (Cmd+V / Ctrl+V). Preview and remove attachments before sending; ordinary text paste still works.

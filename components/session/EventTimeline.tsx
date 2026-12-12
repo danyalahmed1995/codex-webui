@@ -422,7 +422,7 @@ export function EventTimeline({ onOpenDiff }: EventTimelineProps) {
                 key={virtualItem.key}
                 data-index={virtualItem.index}
                 ref={virtualizer.measureElement}
-                className="space-y-1.5"
+                className="conversation-row space-y-1.5"
                 style={{
                   position: "absolute",
                   top: 0,

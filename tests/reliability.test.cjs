@@ -639,3 +639,17 @@ test("workspace palette restores only valid preferences without changing light/d
   vm.runInNewContext(WORKSPACE_STYLE_BOOTSTRAP,{document:{documentElement:root},localStorage:{getItem(){throw Error("storage blocked")}}});
   assert.equal(root.dataset.workspaceStyle,"codex");
 });
+
+test("composer dropdowns fit inside the conversation column with the inspector open or narrow windows",()=>{
+  const {composerPopoverBounds}=require("../lib/ui/composer-popover.ts");
+  const wide={left:280,right:1100};
+  assert.deepEqual(composerPopoverBounds({left:350,right:470,width:120},wide,176),{left:0,width:176});
+  const nearRight={left:990,right:1080,width:90};
+  assert.deepEqual(composerPopoverBounds(nearRight,wide,240),{left:-138,width:240});
+  assert.deepEqual(composerPopoverBounds(nearRight,wide,300,"right"),{left:-210,width:300});
+  const narrow={left:60,right:250};
+  const result=composerPopoverBounds({left:180,right:230,width:50},narrow,300,"right");
+  assert.equal(result.width,174);
+  assert.equal(180+result.left,68);
+  assert.equal(180+result.left+result.width,242);
+});

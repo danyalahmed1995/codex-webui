@@ -14,7 +14,7 @@
  * - 无 cwd 时禁用
  */
 
-import { useState, useCallback, useRef, useEffect, useMemo } from "react";
+import { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo } from "react";
 import { confirmSessionNavigation, isLiveStreamActive } from "@/hooks/stream-controller";
 import { useExecStream } from "@/hooks/useExecStream";
 import { useAttachmentDrafts } from "@/hooks/useAttachmentDrafts";
@@ -167,13 +167,28 @@ export function Composer() {
     setSkillIndex(0);
   }, [skillTrigger, filteredSkills.length]);
 
-  // 自适应高度
-  useEffect(() => {
+  // Measure before paint and reflow only when the available width changes.
+  // This also handles opening the inspector while a multiline draft is present.
+  const resizeInput = useCallback(() => {
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
-  }, [value]);
+    el.style.height = el.scrollHeight + "px";
+  }, []);
+  useLayoutEffect(resizeInput, [value, resizeInput]);
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    let width = el.getBoundingClientRect().width;
+    const observer = new ResizeObserver(() => {
+      const next = el.getBoundingClientRect().width;
+      if (Math.abs(next - width) < 1) return;
+      width = next;
+      resizeInput();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [resizeInput]);
 
   /** 选中某个 slash 命令后的处理 */
   const handleSlashSelect = useCallback(
@@ -399,8 +414,8 @@ export function Composer() {
   );
 
   return (
-    <div className="codex-composer-wrap px-4 pb-4 pt-2">
-      <div className="mx-auto max-w-4xl">
+    <div className="codex-composer-wrap codex-effects">
+      <div className="composer-dock-inner mx-auto max-w-4xl">
         <div className="relative">
           {/* slash 命令补全菜单 */}
           {!running && slashOpen && filteredCommands.length > 0 && (
@@ -424,11 +439,8 @@ export function Composer() {
           )}
 
           <div
-            className={`codex-composer codex-effects flex flex-col gap-1 rounded-2xl border px-3 pt-3 pb-2 transition-colors ${
-              disabled
-                ? "border-[hsl(var(--overlay)/0.1)]"
-                : "border-[hsl(var(--overlay)/0.12)] focus-within:border-[hsl(var(--overlay)/0.27)]"
-            }` + (draggingFiles ? " composer-file-drop-active" : "")}
+            className={"codex-composer codex-effects" + (draggingFiles ? " composer-file-drop-active" : "")}
+            data-running={running ? "true" : "false"}
             onDragOver={event => {
               if (!event.dataTransfer.types.includes("Files")) return;
               event.preventDefault(); event.dataTransfer.dropEffect = canAttach ? "copy" : "none";
@@ -472,8 +484,7 @@ export function Composer() {
                     ? t("composer.continue")
                     : t("composer.ask")
               }
-              className="w-full resize-none bg-transparent text-base text-foreground placeholder:text-[hsl(var(--muted-foreground))] outline-none disabled:cursor-not-allowed"
-              style={{ minHeight: "50px", maxHeight: "200px" }}
+              className="composer-input w-full resize-none bg-transparent text-foreground outline-none disabled:cursor-not-allowed"
             />
 
             {sendingAnswer && files.length > 0 && !canReply && <div className="composer-live-hint" role="status"><Loader2 size={13} className="animate-spin"/>{t("attachments.uploading")}</div>}
@@ -482,13 +493,16 @@ export function Composer() {
               {liveSend ? <MessageSquarePlus size={13}/> : <Loader2 className="animate-spin" size={13}/>}
               {sendingAnswer ? "Sending…" : canReply ? "Your reply continues the current task." : canSteer ? "Follow-up messages steer the current task." : pending.length ? "Respond using the question card." : "Waiting for the active turn to start."}
             </div>}
-            <div className="composer-toolbar flex min-w-0 items-end gap-2">
-              <button type="button" className="composer-attach-button focus-ring" title={t("attachments.add")} aria-label={t("attachments.add")} disabled={!canAttach} onClick={() => fileInput.current?.click()}><Plus size={19}/></button>
-              <div className="min-w-0 flex-1"><ConfigPanel /></div>
+            <div className="composer-toolbar">
+              <button type="button" className="composer-attach-button focus-ring" title={t("attachments.add")} aria-label={t("attachments.add")} disabled={!canAttach} onClick={() => fileInput.current?.click()}><Plus size={19} strokeWidth={1.9}/></button>
+              <div className="composer-config-area"><ConfigPanel /></div>
+              <div className="composer-actions">
             {running ? (
               <button
                 onClick={abort}
-                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[hsl(var(--danger)/0.4)] bg-[hsl(var(--danger)/0.1)] text-[hsl(var(--danger))] hover:bg-[hsl(var(--danger)/0.2)] transition-colors focus-ring"
+                className="composer-stop focus-ring"
+                type="button"
+                aria-label={t("common.stop")}
                 title={t("common.stop")}
               >
                 <Square className="h-3.5 w-3.5 fill-current" />
@@ -498,25 +512,27 @@ export function Composer() {
               <button
                 onClick={send}
                 disabled={(!value.trim() && (canReply || !files.length)) || sendingAnswer || (running ? !liveSend : disabled)}
-                className="codex-send inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-30 disabled:cursor-not-allowed focus-ring"
+                className="codex-send composer-send focus-ring"
+                type="button"
                 title={canReply ? t("question.sendAnswer") : running ? "Send follow-up (Enter)" : "Send (Enter)"}
                 aria-label={canReply ? t("question.sendAnswer") : running ? "Send follow-up (Enter)" : "Send (Enter)"}
               >
-                {sendingAnswer ? <Loader2 className="h-4 w-4 animate-spin"/> : <ArrowUp className="h-4 w-4" />}
+                {sendingAnswer ? <Loader2 className="h-4 w-4 animate-spin"/> : <ArrowUp size={19} strokeWidth={2.3}/>}
               </button>
             )}
+              </div>
             </div>
           </div>
-          {answerError && <p role="alert" className="px-2 pt-2 text-xs text-[hsl(var(--danger))]">{answerError}</p>}
+          {answerError && <p role="alert" className="composer-error">{answerError}</p>}
         </div>
 
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-1">
-          <span className="inline-flex h-6 items-center gap-1.5 rounded-full px-1 text-[11px] text-[hsl(var(--muted-foreground))]">
+        <div className="composer-footer">
+          <span className="composer-context" title={resumeId || undefined}>
             {resumeId ? (
               <>
                 <History className="h-3 w-3 text-[hsl(var(--primary))]" />
                 {t("composer.continuing")}
-                <span className="text-foreground/65">{resumeId.slice(0, 8)}</span>
+                <span className="composer-session-id">{resumeId.slice(0, 8)}</span>
               </>
             ) : (
               <>
@@ -525,13 +541,13 @@ export function Composer() {
               </>
             )}
           </span>
-          <span className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 text-[10px] text-[hsl(var(--muted-foreground))]">
+          <span className="composer-shortcuts">
             <span className="inline-flex items-center gap-1">
-              <kbd className="rounded border border-[hsl(var(--overlay)/0.1)] bg-[hsl(var(--surface-2))] px-1.5 py-0.5 font-mono text-[9px] text-foreground/70">Enter</kbd>
+              <kbd className="composer-key">Enter</kbd>
               {t("composer.send")}
             </span>
             <span className="inline-flex items-center gap-1">
-              <kbd className="rounded border border-[hsl(var(--overlay)/0.1)] bg-[hsl(var(--surface-2))] px-1.5 py-0.5 font-mono text-[9px] text-foreground/70">Shift</kbd>
+              <kbd className="composer-key">Shift</kbd>
               <CornerDownLeft className="h-3 w-3" />
               {t("composer.newline")}
             </span>
